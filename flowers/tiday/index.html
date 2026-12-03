@@ -8,42 +8,83 @@
     <title>Bloom | An Endless Garden</title>
 
     <style>
-      * { margin: 0; padding: 0; box-sizing: border-box; }
-      html, body {
-        width: 100%; height: 100%; overflow: hidden;
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
         background: #416f3e;
       }
-      body { overscroll-behavior: none; }
+      body {
+        overscroll-behavior: none;
+      }
       #garden {
-        position: fixed; inset: 0; display: block;
-        width: 100%; height: 100%; touch-action: none;
-        user-select: none; -webkit-user-select: none;
+        position: fixed;
+        inset: 0;
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
       }
       .music {
-        position: fixed; left: 50%; bottom: 18px;
-        transform: translateX(-50%); z-index: 10;
-        width: 300px; height: 80px;
-        border: 1px solid rgba(255,255,255,.16);
-        border-radius: 13px; overflow: hidden;
-        box-shadow: 0 8px 30px rgba(0,0,0,.35);
-        opacity: .82;
-        transition: opacity .3s, transform .3s;
+        position: fixed;
+        left: 50%;
+        bottom: 18px;
+        transform: translateX(-50%);
+        z-index: 10;
+        width: 300px;
+        height: 80px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 13px;
+        overflow: hidden;
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+        opacity: 0.82;
+        transition:
+          opacity 0.3s,
+          transform 0.3s;
       }
-      .music:hover { opacity: 1; transform: translate(-50%, -3px); }
-      .music iframe { width: 100%; height: 80px; border: 0; display: block; }
+      .music:hover {
+        opacity: 1;
+        transform: translate(-50%, -3px);
+      }
+      .music iframe {
+        width: 100%;
+        height: 80px;
+        border: 0;
+        display: block;
+      }
       @media (max-width: 600px) {
-        .music { width: 165px; bottom: 10px; }
+        .music {
+          width: min(300px, calc(100vw - 32px));
+          bottom: 10px;
+        }
       }
     </style>
   </head>
 
   <body>
-    <canvas id="garden" aria-label="An interactive field of varied pink tulips"></canvas>
+    <canvas
+      id="garden"
+      aria-label="An interactive field of varied pink tulips"
+    ></canvas>
 
     <div class="music">
       <iframe
         src="https://open.spotify.com/embed/track/4RCWB3V8V0dignt99LZ8vH?utm_source=generator&theme=0"
-        allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"
+        allow="
+          autoplay;
+          clipboard-write;
+          encrypted-media;
+          fullscreen;
+          picture-in-picture;
+        "
         loading="lazy"
         title="Hey There Delilah by Plain White T's"
       ></iframe>
@@ -73,7 +114,9 @@
       const deviceMemory = navigator.deviceMemory || 4;
       const lowPowerDevice = hardwareThreads <= 4 || deviceMemory <= 4;
       const coarsePointer = matchMedia("(pointer: coarse)").matches;
-      const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const reducedMotion = matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
 
       let W = 0;
       let H = 0;
@@ -105,9 +148,15 @@
         return seed / 4294967296;
       }
 
-      function rand(min, max) { return min + random() * (max - min); }
-      function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
-      function lerp(a, b, amount) { return a + (b - a) * amount; }
+      function rand(min, max) {
+        return min + random() * (max - min);
+      }
+      function clamp(value, min, max) {
+        return Math.max(min, Math.min(max, value));
+      }
+      function lerp(a, b, amount) {
+        return a + (b - a) * amount;
+      }
 
       function makeRandom(seedValue) {
         let localSeed = seedValue >>> 0;
@@ -251,7 +300,13 @@
         },
       ];
 
-      function tulipTepalPath(target, width, height, variation = 0, shape = TULIP_SHAPES[0]) {
+      function tulipTepalPath(
+        target,
+        width,
+        height,
+        variation = 0,
+        shape = TULIP_SHAPES[0],
+      ) {
         const w = width;
         const h = height;
         const crown = shape.crown + variation * 0.008;
@@ -276,7 +331,7 @@
           -h * 0.86,
           -w * 0.36,
           -h * (crown - 0.045),
-          -w * 0.20,
+          -w * 0.2,
           -h * (crown - 0.035),
         );
 
@@ -396,7 +451,12 @@
         target.save();
         target.clip();
 
-        const sideShade = target.createLinearGradient(-w * 0.58, 0, w * 0.58, 0);
+        const sideShade = target.createLinearGradient(
+          -w * 0.58,
+          0,
+          w * 0.58,
+          0,
+        );
         sideShade.addColorStop(0, "rgba(65, 12, 39, 0.27)");
         sideShade.addColorStop(0.17, "rgba(93, 18, 55, 0.10)");
         sideShade.addColorStop(0.48, "rgba(255, 239, 244, 0.10)");
@@ -429,9 +489,8 @@
             offset * w * 0.29,
             -h * (0.83 + Math.abs(offset) * 0.025),
           );
-          target.strokeStyle = i === 0
-            ? "rgba(255, 247, 243, 0.19)"
-            : "rgba(255, 240, 243, 0.08)";
+          target.strokeStyle =
+            i === 0 ? "rgba(255, 247, 243, 0.19)" : "rgba(255, 240, 243, 0.08)";
           target.lineWidth = i === 0 ? 0.95 : 0.65;
           target.stroke();
         }
@@ -683,7 +742,12 @@
           plantCtx.translate(startX, startY);
           plantCtx.rotate(angle);
 
-          const gradient = plantCtx.createLinearGradient(0, -width, length, width);
+          const gradient = plantCtx.createLinearGradient(
+            0,
+            -width,
+            length,
+            width,
+          );
           gradient.addColorStop(0, "#285b32");
           gradient.addColorStop(0.28, "#477f3b");
           gradient.addColorStop(0.62, "#74a94b");
@@ -824,8 +888,22 @@
         gradient.addColorStop(1, "#a5c779");
         target.beginPath();
         target.moveTo(0, 0);
-        target.bezierCurveTo(-width * 0.8, -length * 0.28, -width * 0.7, -length * 0.75, 0, -length);
-        target.bezierCurveTo(width * 0.9, -length * 0.72, width, -length * 0.2, 0, 0);
+        target.bezierCurveTo(
+          -width * 0.8,
+          -length * 0.28,
+          -width * 0.7,
+          -length * 0.75,
+          0,
+          -length,
+        );
+        target.bezierCurveTo(
+          width * 0.9,
+          -length * 0.72,
+          width,
+          -length * 0.2,
+          0,
+          0,
+        );
         target.closePath();
         target.fillStyle = gradient;
         target.fill();
@@ -859,16 +937,32 @@
           const drift = (backRandom() - 0.5) * 22;
           backCtx.beginPath();
           backCtx.moveTo(x - 28, H * 0.51);
-          backCtx.quadraticCurveTo(x - 36 + drift, H * 0.5 - height * 0.68, x + drift, H * 0.5 - height);
-          backCtx.quadraticCurveTo(x + 33 + drift, H * 0.5 - height * 0.42, x + 17, H * 0.51);
+          backCtx.quadraticCurveTo(
+            x - 36 + drift,
+            H * 0.5 - height * 0.68,
+            x + drift,
+            H * 0.5 - height,
+          );
+          backCtx.quadraticCurveTo(
+            x + 33 + drift,
+            H * 0.5 - height * 0.42,
+            x + 17,
+            H * 0.51,
+          );
           backCtx.closePath();
-          backCtx.fillStyle = i % 2 === 0
-            ? "rgba(89, 145, 62, 0.27)"
-            : "rgba(44, 111, 52, 0.23)";
+          backCtx.fillStyle =
+            i % 2 === 0 ? "rgba(89, 145, 62, 0.27)" : "rgba(44, 111, 52, 0.23)";
           backCtx.fill();
         }
 
-        const sunlight = backCtx.createRadialGradient(W * 0.52, H * 0.06, 0, W * 0.52, H * 0.06, H * 0.9);
+        const sunlight = backCtx.createRadialGradient(
+          W * 0.52,
+          H * 0.06,
+          0,
+          W * 0.52,
+          H * 0.06,
+          H * 0.9,
+        );
         sunlight.addColorStop(0, "rgba(255, 246, 207, 0.43)");
         sunlight.addColorStop(0.24, "rgba(255, 238, 190, 0.2)");
         sunlight.addColorStop(0.62, "rgba(214, 235, 164, 0.055)");
@@ -899,7 +993,12 @@
             const length = 14 + backRandom() * H * 0.085;
             const lean = -0.7 + backRandom() * 1.4;
             backCtx.moveTo(x, y);
-            backCtx.quadraticCurveTo(x + lean * length * 0.55, y - length * 0.56, x + lean * length * 0.72, y - length);
+            backCtx.quadraticCurveTo(
+              x + lean * length * 0.55,
+              y - length * 0.56,
+              x + lean * length * 0.72,
+              y - length,
+            );
           }
           backCtx.strokeStyle = [
             "rgba(139, 183, 91, 0.55)",
@@ -917,7 +1016,14 @@
         backCtx.fillStyle = ground;
         backCtx.fillRect(0, H * 0.5, W, H * 0.5);
 
-        const vignette = backCtx.createRadialGradient(W * 0.5, H * 0.43, H * 0.12, W * 0.5, H * 0.43, H * 1.05);
+        const vignette = backCtx.createRadialGradient(
+          W * 0.5,
+          H * 0.43,
+          H * 0.12,
+          W * 0.5,
+          H * 0.43,
+          H * 1.05,
+        );
         vignette.addColorStop(0, "rgba(0,0,0,0)");
         vignette.addColorStop(0.78, "rgba(0,0,0,0.015)");
         vignette.addColorStop(1, "rgba(0,0,0,0.075)");
@@ -965,16 +1071,18 @@
             scale,
             baseYRatio: 0.22 + depth * 0.91,
             stemRatio: 0.2 + depth * 0.09,
-            headWidthBase: (stage === "bud"
-              ? rand(43, 54)
-              : stage === "open"
-                ? rand(72, 86)
-                : rand(61, 75)) * rand(0.94, 1.07),
-            headHeightBase: (stage === "bud"
-              ? rand(76, 91)
-              : stage === "open"
-                ? rand(73, 87)
-                : rand(68, 81)) * rand(0.94, 1.08),
+            headWidthBase:
+              (stage === "bud"
+                ? rand(43, 54)
+                : stage === "open"
+                  ? rand(72, 86)
+                  : rand(61, 75)) * rand(0.94, 1.07),
+            headHeightBase:
+              (stage === "bud"
+                ? rand(76, 91)
+                : stage === "open"
+                  ? rand(73, 87)
+                  : rand(68, 81)) * rand(0.94, 1.08),
             stage,
             palette,
             variant,
@@ -1060,11 +1168,15 @@
               if (distanceSquared >= radius * radius) continue;
               const distance = Math.sqrt(distanceSquared);
               const influence = Math.pow(1 - distance / radius, 1.45);
-              const direction = Math.abs(dx) < 1
-                ? (pointer.x < flower.headX ? -1 : 1)
-                : dx / distance;
+              const direction =
+                Math.abs(dx) < 1
+                  ? pointer.x < flower.headX
+                    ? -1
+                    : 1
+                  : dx / distance;
               const pressStrength = pointer.down ? 1.35 : 1;
-              flower.targetLean = -direction * influence * 42 * flower.scale * pressStrength;
+              flower.targetLean =
+                -direction * influence * 42 * flower.scale * pressStrength;
               affectedFlowers.push(flower);
             }
           }
@@ -1082,17 +1194,22 @@
         updatePointerTargets();
       }
 
-      function handlePointerMove(event) { setPointerPosition(event); }
+      function handlePointerMove(event) {
+        setPointerPosition(event);
+      }
       function handlePointerDown(event) {
         pointer.down = true;
         setPointerPosition(event);
         if (canvas.setPointerCapture) {
-          try { canvas.setPointerCapture(event.pointerId); } catch (_) {}
+          try {
+            canvas.setPointerCapture(event.pointerId);
+          } catch (_) {}
         }
       }
       function handlePointerUp(event) {
         pointer.down = false;
-        if (event.pointerType && event.pointerType !== "mouse") pointer.active = false;
+        if (event.pointerType && event.pointerType !== "mouse")
+          pointer.active = false;
         updatePointerTargets();
       }
       function handlePointerLeave() {
@@ -1106,10 +1223,18 @@
         updatePointerTargets();
       }
 
-      canvas.addEventListener("pointermove", handlePointerMove, { passive: true });
-      canvas.addEventListener("pointerdown", handlePointerDown, { passive: true });
-      canvas.addEventListener("pointerleave", handlePointerLeave, { passive: true });
-      canvas.addEventListener("pointercancel", handlePointerCancel, { passive: true });
+      canvas.addEventListener("pointermove", handlePointerMove, {
+        passive: true,
+      });
+      canvas.addEventListener("pointerdown", handlePointerDown, {
+        passive: true,
+      });
+      canvas.addEventListener("pointerleave", handlePointerLeave, {
+        passive: true,
+      });
+      canvas.addEventListener("pointercancel", handlePointerCancel, {
+        passive: true,
+      });
       window.addEventListener("pointerup", handlePointerUp, { passive: true });
 
       // ============================================================
@@ -1121,9 +1246,16 @@
 
       function drawFlower(flower, dt) {
         const interactionEase = 1 - Math.exp(-dt * 9);
-        flower.currentLean = lerp(flower.currentLean, flower.targetLean, interactionEase);
+        flower.currentLean = lerp(
+          flower.currentLean,
+          flower.targetLean,
+          interactionEase,
+        );
         const windStrength = reducedMotion ? 0.22 : 1;
-        const breeze = Math.sin(time * flower.speed + flower.phase) * flower.sway * windStrength;
+        const breeze =
+          Math.sin(time * flower.speed + flower.phase) *
+          flower.sway *
+          windStrength;
         const interactionAngle = clamp(
           flower.currentLean / Math.max(flower.stem, 80),
           -0.19,
@@ -1167,9 +1299,12 @@
           const flower = flowers[i];
           const margin = flower.stem + flower.headHeight + 40;
           if (
-            flower.x < -margin || flower.x > W + margin ||
-            flower.y < -margin || flower.y > H + margin
-          ) continue;
+            flower.x < -margin ||
+            flower.x > W + margin ||
+            flower.y < -margin ||
+            flower.y > H + margin
+          )
+            continue;
           drawFlower(flower, dt);
         }
         animationId = requestAnimationFrame(render);
@@ -1204,13 +1339,19 @@
         const nextWidth = Math.max(1, window.innerWidth);
         const nextHeight = Math.max(1, window.innerHeight);
         const rawDpr = window.devicePixelRatio || 1;
-        const dprLimit = lowPowerDevice ? 1 : coarsePointer || nextWidth < 720 ? 1.15 : 1.35;
+        const dprLimit = lowPowerDevice
+          ? 1
+          : coarsePointer || nextWidth < 720
+            ? 1.15
+            : 1.35;
         const nextDpr = Math.min(rawDpr, dprLimit);
 
         if (
-          nextWidth === W && nextHeight === H &&
+          nextWidth === W &&
+          nextHeight === H &&
           Math.abs(nextDpr - DPR) < 0.01
-        ) return;
+        )
+          return;
 
         const firstLayout = W === 0 || H === 0;
         W = nextWidth;
@@ -1228,8 +1369,10 @@
         backdrop = createBackdrop();
 
         const desiredCount = getFlowerCount();
-        const countChanged = !flowers.length ||
-          Math.abs(desiredCount - flowers.length) > Math.max(24, flowers.length * 0.2);
+        const countChanged =
+          !flowers.length ||
+          Math.abs(desiredCount - flowers.length) >
+            Math.max(24, flowers.length * 0.2);
         if (firstLayout || countChanged) createGarden(desiredCount);
         else layoutFlowers();
         updatePointerTargets();
@@ -1241,7 +1384,9 @@
       }
 
       window.addEventListener("resize", scheduleResize, { passive: true });
-      window.addEventListener("orientationchange", scheduleResize, { passive: true });
+      window.addEventListener("orientationchange", scheduleResize, {
+        passive: true,
+      });
 
       // ============================================================
       // START

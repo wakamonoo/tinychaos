@@ -33,7 +33,7 @@
         user-select: none;
         -webkit-user-select: none;
       }
-      .music {
+       .music {
         position: fixed;
         left: 50%;
         bottom: 18px;
@@ -62,7 +62,7 @@
       }
       @media (max-width: 600px) {
         .music {
-          width: 165px;
+          width: min(300px, calc(100vw - 32px));
           bottom: 10px;
         }
       }
