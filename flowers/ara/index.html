@@ -1,0 +1,2058 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#416f3e" />
+    <meta name="description" content="Bloom | An Endless Garden" />
+    <title>Bloom | An Endless Garden</title>
+
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #416f3e;
+      }
+      body {
+        overscroll-behavior: none;
+      }
+      #garden {
+        position: fixed;
+        inset: 0;
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      .music {
+        position: fixed;
+        left: 50%;
+        bottom: 18px;
+        transform: translateX(-50%);
+        z-index: 10;
+        width: 300px;
+        height: 80px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 13px;
+        overflow: hidden;
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+        opacity: 0.82;
+        transition:
+          opacity 0.3s,
+          transform 0.3s;
+      }
+      .music:hover {
+        opacity: 1;
+        transform: translate(-50%, -3px);
+      }
+      .music iframe {
+        width: 100%;
+        height: 80px;
+        border: 0;
+        display: block;
+      }
+      @media (max-width: 600px) {
+        .music {
+          width: min(300px, calc(100vw - 32px));
+          bottom: 10px;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <canvas
+      id="garden"
+      aria-label="An interactive garden of white tulips and pink lilies"
+    ></canvas>
+
+    <div class="music">
+      <iframe
+        src="https://open.spotify.com/embed/track/44AyOl4qVkzS48vBsbNXaC?utm_source=generator&theme=0"
+        allow="
+          autoplay;
+          clipboard-write;
+          encrypted-media;
+          fullscreen;
+          picture-in-picture;
+        "
+        loading="lazy"
+        title="Can't Help Falling in Love by Elvis Presley"
+      ></iframe>
+    </div>
+
+    <script>
+      "use strict";
+
+      // ============================================================
+      // CANVAS + DEVICE SETTINGS
+      // ============================================================
+
+      const canvas = document.getElementById("garden");
+      const ctx = canvas.getContext("2d", {
+        alpha: false,
+        desynchronized: true,
+      });
+
+      const TAU = Math.PI * 2;
+      const LILY_SPRITE_WIDTH = 220;
+      const LILY_SPRITE_HEIGHT = 220;
+      const LILY_FLOWER_BASE_Y = 205;
+      const LILY_BASE_RATIO = LILY_FLOWER_BASE_Y / LILY_SPRITE_HEIGHT;
+      const TULIP_SPRITE_WIDTH = 220;
+      const TULIP_SPRITE_HEIGHT = 220;
+      const TULIP_FLOWER_BASE_Y = 182;
+      const TULIP_BASE_RATIO = TULIP_FLOWER_BASE_Y / TULIP_SPRITE_HEIGHT;
+      const GRID_SIZE = 200;
+
+      const hardwareThreads = navigator.hardwareConcurrency || 4;
+      const deviceMemory = navigator.deviceMemory || 4;
+      const lowPowerDevice = hardwareThreads <= 4 || deviceMemory <= 4;
+      const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+      const reducedMotion = window.matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+
+      let W = 0;
+      let H = 0;
+      let DPR = 1;
+      let time = 0;
+      let lastTime = 0;
+      let animationId = 0;
+      let resizeId = 0;
+      let running = false;
+      let backdrop = null;
+      let flowers = [];
+      let flowerGrid = new Map();
+      let affectedFlowers = [];
+      let seed = 20261203;
+
+      const pointer = {
+        x: -1000,
+        y: -1000,
+        active: false,
+        down: false,
+        type: "mouse",
+      };
+
+      // ============================================================
+      // SMALL UTILITIES
+      // ============================================================
+
+      function random() {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      }
+
+      function rand(min, max) {
+        return min + random() * (max - min);
+      }
+      function clamp(value, min, max) {
+        return Math.max(min, Math.min(max, value));
+      }
+      function lerp(start, end, amount) {
+        return start + (end - start) * amount;
+      }
+
+      function makeRandom(seedValue) {
+        let localSeed = seedValue >>> 0;
+        return function () {
+          localSeed = (localSeed * 1664525 + 1013904223) >>> 0;
+          return localSeed / 4294967296;
+        };
+      }
+
+      function makeCanvas(width, height) {
+        const element = document.createElement("canvas");
+        element.width = Math.max(1, Math.ceil(width));
+        element.height = Math.max(1, Math.ceil(height));
+        return element;
+      }
+
+      // ============================================================
+      // FLOWER COLORS
+      // ============================================================
+
+      const LILY_PALETTES = [
+        {
+          shadow: "#762348",
+          base: "#bd3d78",
+          mid: "#e66b9b",
+          light: "#f5a9c2",
+          highlight: "#fff0ed",
+          edge: "#fff8ef",
+        },
+        {
+          shadow: "#7f3154",
+          base: "#c94d83",
+          mid: "#ed83aa",
+          light: "#f8bfd0",
+          highlight: "#fff2ed",
+          edge: "#fffaf2",
+        },
+        {
+          shadow: "#85254e",
+          base: "#c43e79",
+          mid: "#e96f9e",
+          light: "#f4a9c5",
+          highlight: "#ffedf0",
+          edge: "#fff8f2",
+        },
+        {
+          shadow: "#8a3c55",
+          base: "#d65d86",
+          mid: "#ee91ae",
+          light: "#f9c5d0",
+          highlight: "#fff3ed",
+          edge: "#fffaf1",
+        },
+        {
+          shadow: "#76264e",
+          base: "#b93573",
+          mid: "#e66e9f",
+          light: "#f5b0cb",
+          highlight: "#ffedf2",
+          edge: "#fff8f3",
+        },
+        {
+          shadow: "#8a4b63",
+          base: "#d17b98",
+          mid: "#edabc0",
+          light: "#f9d2d9",
+          highlight: "#fff5ed",
+          edge: "#fffaf2",
+        },
+      ];
+
+      const TULIP_PALETTES = [
+        {
+          shadow: "#a84461",
+          base: "#d95f80",
+          mid: "#ed88a3",
+          light: "#ffb6c5",
+          highlight: "#ffe8e9",
+          edge: "#ffced5",
+        },
+        {
+          shadow: "#a94b66",
+          base: "#df718e",
+          mid: "#f49bb1",
+          light: "#ffc6d0",
+          highlight: "#fff0ec",
+          edge: "#ffdae0",
+        },
+        {
+          shadow: "#963e5e",
+          base: "#d85b82",
+          mid: "#ef8eaa",
+          light: "#ffb8cd",
+          highlight: "#ffe8ef",
+          edge: "#ffd4e1",
+        },
+        {
+          shadow: "#a14e65",
+          base: "#e47b91",
+          mid: "#f5a4b1",
+          light: "#ffd0d3",
+          highlight: "#fff0e9",
+          edge: "#ffe0df",
+        },
+        {
+          shadow: "#9c4260",
+          base: "#dc668b",
+          mid: "#f28fac",
+          light: "#ffbfd0",
+          highlight: "#ffedf0",
+          edge: "#ffdae5",
+        },
+        {
+          shadow: "#9c536a",
+          base: "#d8899c",
+          mid: "#efacb9",
+          light: "#ffd2d7",
+          highlight: "#fff2ed",
+          edge: "#ffe4e4",
+        },
+      ];
+
+      // ============================================================
+      // ORIENTAL LILY TEPALS
+      // ============================================================
+
+      function lilyTepalPath(target, width, length, tipBend) {
+        const w = width;
+        const h = length;
+        const bend = tipBend;
+        target.beginPath();
+        target.moveTo(-w * 0.105, 0);
+        target.bezierCurveTo(
+          -w * 0.38,
+          -h * 0.13,
+          -w * 0.66,
+          -h * 0.34,
+          -w * 0.57,
+          -h * 0.56,
+        );
+        target.bezierCurveTo(
+          -w * 0.51,
+          -h * 0.76,
+          -w * 0.29 + bend * 0.55,
+          -h * 0.91,
+          bend,
+          -h,
+        );
+        target.bezierCurveTo(
+          bend + w * 0.13,
+          -h * 0.985,
+          bend + w * 0.37,
+          -h * 0.86,
+          w * 0.46,
+          -h * 0.65,
+        );
+        target.bezierCurveTo(
+          w * 0.57,
+          -h * 0.43,
+          w * 0.34,
+          -h * 0.14,
+          w * 0.105,
+          0,
+        );
+        target.quadraticCurveTo(0, h * 0.045, -w * 0.105, 0);
+        target.closePath();
+      }
+
+      function drawLilyTepal(
+        target,
+        x,
+        y,
+        width,
+        length,
+        palette,
+        angle,
+        variant,
+        tepalIndex,
+        bendFactor,
+      ) {
+        target.save();
+        target.translate(x, y);
+        target.rotate(angle);
+        const tipBend = width * bendFactor;
+        lilyTepalPath(target, width, length, tipBend);
+
+        const body = target.createLinearGradient(
+          -width * 0.14,
+          -length * 0.02,
+          tipBend,
+          -length,
+        );
+        body.addColorStop(0, palette.shadow);
+        body.addColorStop(0.16, palette.base);
+        body.addColorStop(0.43, palette.mid);
+        body.addColorStop(0.76, palette.light);
+        body.addColorStop(0.96, palette.highlight);
+        body.addColorStop(1, palette.edge);
+        target.fillStyle = body;
+        target.fill();
+
+        target.save();
+        target.clip();
+        const sideShade = target.createLinearGradient(
+          -width * 0.55,
+          0,
+          width * 0.55,
+          -length * 0.2,
+        );
+        sideShade.addColorStop(0, "rgba(82, 15, 48, 0.27)");
+        sideShade.addColorStop(0.2, "rgba(121, 28, 69, 0.08)");
+        sideShade.addColorStop(0.5, "rgba(255, 245, 240, 0.13)");
+        sideShade.addColorStop(0.82, "rgba(255, 239, 239, 0.04)");
+        sideShade.addColorStop(1, "rgba(91, 18, 53, 0.2)");
+        target.fillStyle = sideShade;
+        target.fillRect(-width, -length * 1.04, width * 2, length * 1.08);
+
+        const centerRidge = target.createLinearGradient(
+          -width * 0.09,
+          0,
+          width * 0.1,
+          -length,
+        );
+        centerRidge.addColorStop(0, "rgba(255, 246, 236, 0.06)");
+        centerRidge.addColorStop(0.42, "rgba(255, 243, 239, 0.1)");
+        centerRidge.addColorStop(0.8, "rgba(255, 252, 246, 0.32)");
+        centerRidge.addColorStop(1, "rgba(255, 255, 250, 0.18)");
+        target.fillStyle = centerRidge;
+        target.fillRect(-width * 0.18, -length, width * 0.36, length);
+
+        target.beginPath();
+        target.moveTo(0, -length * 0.035);
+        target.quadraticCurveTo(
+          tipBend * 0.35,
+          -length * 0.48,
+          tipBend,
+          -length * 0.9,
+        );
+        target.strokeStyle = "rgba(255, 250, 242, 0.34)";
+        target.lineWidth = 1.05;
+        target.stroke();
+
+        const spotRandom = makeRandom(
+          20261203 + variant * 971 + tepalIndex * 313,
+        );
+        for (let i = 0; i < 12; i++) {
+          const spotY = -length * (0.13 + spotRandom() * 0.36);
+          const spotX = (spotRandom() - 0.5) * width * 0.52;
+          const radius = 0.65 + spotRandom() * 1.05;
+          target.beginPath();
+          target.ellipse(
+            spotX,
+            spotY,
+            radius * 1.05,
+            radius * 0.72,
+            spotRandom() * 0.6,
+            0,
+            TAU,
+          );
+          target.fillStyle = `rgba(117, 17, 68, ${0.2 + spotRandom() * 0.27})`;
+          target.fill();
+        }
+
+        const edgeLight = target.createLinearGradient(
+          -width * 0.5,
+          -length * 0.55,
+          width * 0.5,
+          -length * 0.5,
+        );
+        edgeLight.addColorStop(0, "rgba(255, 250, 242, 0.34)");
+        edgeLight.addColorStop(0.18, "rgba(255, 255, 255, 0.025)");
+        edgeLight.addColorStop(0.78, "rgba(255, 255, 255, 0.015)");
+        edgeLight.addColorStop(1, "rgba(255, 249, 238, 0.25)");
+        target.fillStyle = edgeLight;
+        target.fillRect(-width, -length, width * 2, length);
+        target.restore();
+
+        lilyTepalPath(target, width, length, tipBend);
+        target.strokeStyle = "rgba(255, 247, 241, 0.29)";
+        target.lineWidth = 0.85;
+        target.stroke();
+        target.restore();
+      }
+
+      function drawLilyBud(target, variant) {
+        const cx = LILY_SPRITE_WIDTH / 2;
+        const baseY = LILY_FLOWER_BASE_Y;
+        const budWidth = 43 + variant * 2;
+        const budTop = 24 + variant * 2;
+        const budGradient = target.createLinearGradient(
+          cx - budWidth,
+          budTop,
+          cx + budWidth * 0.75,
+          baseY,
+        );
+        budGradient.addColorStop(0, "#315d36");
+        budGradient.addColorStop(0.24, "#6e9849");
+        budGradient.addColorStop(0.56, "#a9c96b");
+        budGradient.addColorStop(0.82, "#d3df8c");
+        budGradient.addColorStop(1, "#5b873e");
+        target.beginPath();
+        target.moveTo(cx, baseY);
+        target.bezierCurveTo(
+          cx - budWidth * 0.72,
+          baseY - 18,
+          cx - budWidth * 0.88,
+          baseY - 83,
+          cx - budWidth * 0.48,
+          budTop + 42,
+        );
+        target.quadraticCurveTo(
+          cx - budWidth * 0.19,
+          budTop - 4,
+          cx + 1,
+          budTop,
+        );
+        target.quadraticCurveTo(
+          cx + budWidth * 0.24,
+          budTop + 4,
+          cx + budWidth * 0.49,
+          budTop + 43,
+        );
+        target.bezierCurveTo(
+          cx + budWidth * 0.84,
+          baseY - 83,
+          cx + budWidth * 0.72,
+          baseY - 18,
+          cx,
+          baseY,
+        );
+        target.closePath();
+        target.fillStyle = budGradient;
+        target.fill();
+        target.save();
+        target.clip();
+        for (let i = -2; i <= 2; i++) {
+          const offset = i * budWidth * 0.13;
+          target.beginPath();
+          target.moveTo(cx + offset * 0.25, baseY - 5);
+          target.quadraticCurveTo(
+            cx + offset * 0.78,
+            baseY - 82,
+            cx + offset * 0.18,
+            budTop + 8,
+          );
+          target.strokeStyle =
+            i === 0 ? "rgba(239, 245, 180, 0.43)" : "rgba(230, 240, 176, 0.2)";
+          target.lineWidth = i === 0 ? 1.35 : 0.8;
+          target.stroke();
+        }
+        const blush = target.createLinearGradient(cx, budTop, cx, budTop + 58);
+        blush.addColorStop(0, "rgba(235, 120, 155, 0.3)");
+        blush.addColorStop(1, "rgba(235, 120, 155, 0)");
+        target.fillStyle = blush;
+        target.fillRect(cx - budWidth, budTop, budWidth * 2, 60);
+        target.restore();
+      }
+
+      function drawLilyStamens(target, variant) {
+        const filaments = [
+          { sx: 94, sy: 119, cx: 74, cy: 91, ex: 62, ey: 66 },
+          { sx: 101, sy: 115, cx: 86, cy: 72, ex: 81, ey: 43 },
+          { sx: 107, sy: 113, cx: 101, cy: 69, ex: 102, ey: 35 },
+          { sx: 114, sy: 113, cx: 124, cy: 70, ex: 130, ey: 39 },
+          { sx: 120, sy: 116, cx: 143, cy: 86, ex: 153, ey: 58 },
+          { sx: 126, sy: 120, cx: 151, cy: 101, ex: 163, ey: 79 },
+        ];
+        target.save();
+        target.lineCap = "round";
+        for (let i = 0; i < filaments.length; i++) {
+          const f = filaments[i];
+          const offset = (variant - 1) * (i % 2 ? 1.5 : -1.2);
+          const ex = f.ex + offset;
+          const ey = f.ey + (variant - 1) * 1.2;
+          target.beginPath();
+          target.moveTo(f.sx, f.sy);
+          target.quadraticCurveTo(f.cx, f.cy, ex, ey);
+          target.strokeStyle = "rgba(218, 218, 151, 0.96)";
+          target.lineWidth = 2.15;
+          target.stroke();
+          const direction = Math.atan2(ey - f.cy, ex - f.cx);
+          target.save();
+          target.translate(ex, ey);
+          target.rotate(direction + 0.15);
+          target.beginPath();
+          target.ellipse(0, 0, 7.2, 3.15, 0, 0, TAU);
+          target.fillStyle = "#a85f32";
+          target.fill();
+          target.beginPath();
+          target.ellipse(-1, -0.9, 4.7, 1.05, 0, 0, TAU);
+          target.fillStyle = "rgba(239, 184, 94, 0.74)";
+          target.fill();
+          target.restore();
+        }
+        target.beginPath();
+        target.moveTo(110, 126);
+        target.quadraticCurveTo(112, 78, 113, 23);
+        target.strokeStyle = "#d8d99a";
+        target.lineWidth = 2.7;
+        target.stroke();
+        target.save();
+        target.translate(113, 22);
+        target.rotate(-0.08 + variant * 0.045);
+        target.fillStyle = "#a3a86b";
+        target.beginPath();
+        target.ellipse(0, 0, 5.2, 3.8, 0, 0, TAU);
+        target.fill();
+        target.fillStyle = "rgba(242, 238, 183, 0.78)";
+        target.beginPath();
+        target.ellipse(-1.2, -1.1, 2.3, 1.1, 0, 0, TAU);
+        target.fill();
+        target.restore();
+        target.restore();
+      }
+
+      function createLilyBloomSprite(palette, stage, variant) {
+        const sprite = makeCanvas(LILY_SPRITE_WIDTH, LILY_SPRITE_HEIGHT);
+        const flowerCtx = sprite.getContext("2d");
+        if (stage === "bud") {
+          drawLilyBud(flowerCtx, variant);
+          return sprite;
+        }
+        const centerX = LILY_SPRITE_WIDTH / 2;
+        const throatY = 116;
+        const isOpen = stage === "open";
+        const throat = flowerCtx.createRadialGradient(
+          centerX,
+          throatY + 4,
+          1,
+          centerX,
+          throatY + 4,
+          28,
+        );
+        throat.addColorStop(0, "rgba(111, 27, 67, 0.76)");
+        throat.addColorStop(0.42, "rgba(169, 43, 91, 0.58)");
+        throat.addColorStop(1, "rgba(210, 91, 132, 0)");
+        flowerCtx.fillStyle = throat;
+        flowerCtx.beginPath();
+        flowerCtx.ellipse(centerX, throatY + 4, 27, 22, 0, 0, TAU);
+        flowerCtx.fill();
+
+        const angles = isOpen
+          ? [0, -57, 57, -126, 126, 180]
+          : [0, -39, 39, -143, 143, 180];
+        const lengths = isOpen
+          ? [91, 88, 88, 84, 84, 82]
+          : [99, 94, 94, 87, 87, 82];
+        const widths = isOpen
+          ? [43, 45, 45, 48, 48, 46]
+          : [37, 39, 39, 41, 41, 40];
+        const bendSigns = [0.12, -0.24, 0.24, -0.16, 0.16, 0.04];
+        for (let i = 0; i < 6; i++) {
+          drawLilyTepal(
+            flowerCtx,
+            centerX,
+            throatY + (i >= 3 ? 2 : 0),
+            widths[i],
+            lengths[i],
+            palette,
+            (angles[i] * Math.PI) / 180,
+            variant,
+            i,
+            bendSigns[i] * (isOpen ? 1 : 0.42),
+          );
+        }
+
+        const throatLight = flowerCtx.createRadialGradient(
+          centerX - 3,
+          throatY + 12,
+          1,
+          centerX,
+          throatY + 10,
+          31,
+        );
+        throatLight.addColorStop(0, "rgba(255, 221, 174, 0.34)");
+        throatLight.addColorStop(0.55, "rgba(241, 151, 174, 0.19)");
+        throatLight.addColorStop(1, "rgba(241, 151, 174, 0)");
+        flowerCtx.fillStyle = throatLight;
+        flowerCtx.beginPath();
+        flowerCtx.ellipse(centerX, throatY + 9, 25, 21, 0, 0, TAU);
+        flowerCtx.fill();
+        drawLilyStamens(flowerCtx, variant);
+        return sprite;
+      }
+
+      function createLilyBloomSprites() {
+        const sprites = [];
+        const stages = ["bud", "partial", "open"];
+        for (let p = 0; p < LILY_PALETTES.length; p++) {
+          sprites[p] = {};
+          for (const stage of stages) {
+            sprites[p][stage] = [];
+            for (let variant = 0; variant < 3; variant++) {
+              sprites[p][stage].push(
+                createLilyBloomSprite(LILY_PALETTES[p], stage, variant),
+              );
+            }
+          }
+        }
+        return sprites;
+      }
+
+      const lilyBloomSprites = createLilyBloomSprites();
+
+      // ============================================================
+      // WHITE TULIP PETALS AND BLOOMS
+      // Six silhouettes: rounded, classic, softly pointed, ruffled,
+      // open, and slender. All bloom artwork is cached as sprites.
+      // ============================================================
+
+      const TULIP_SHAPES = [
+        {
+          name: "round",
+          width: 1.08,
+          height: 0.98,
+          crown: 0.98,
+          shoulder: 0.57,
+          peak: 0,
+          ripple: 0.006,
+          rim: "round",
+        },
+        {
+          name: "classic",
+          width: 1.02,
+          height: 1.04,
+          crown: 1.025,
+          shoulder: 0.55,
+          peak: 0.035,
+          ripple: 0.009,
+          rim: "soft",
+        },
+        {
+          name: "pointed",
+          width: 0.96,
+          height: 1.11,
+          crown: 1.055,
+          shoulder: 0.51,
+          peak: 0.14,
+          ripple: 0.004,
+          rim: "point",
+        },
+        {
+          name: "ruffled",
+          width: 1.07,
+          height: 1.025,
+          crown: 1.015,
+          shoulder: 0.575,
+          peak: 0.025,
+          ripple: 0.034,
+          rim: "ruffled",
+        },
+        {
+          name: "open",
+          width: 1.15,
+          height: 0.92,
+          crown: 0.92,
+          shoulder: 0.62,
+          peak: 0,
+          ripple: 0.018,
+          rim: "round",
+        },
+        {
+          name: "slender",
+          width: 0.91,
+          height: 1.14,
+          crown: 1.075,
+          shoulder: 0.49,
+          peak: 0.105,
+          ripple: 0.006,
+          rim: "point",
+        },
+      ];
+
+      function tulipTepalPath(
+        target,
+        width,
+        height,
+        variation = 0,
+        shape = TULIP_SHAPES[0],
+      ) {
+        const w = width;
+        const h = height;
+        const crown = shape.crown + variation * 0.008;
+        const shoulder = shape.shoulder + variation * 0.006;
+        const ripple = shape.ripple;
+        const sideWobble = variation * w * 0.012;
+
+        target.beginPath();
+        target.moveTo(-w * 0.14, 0);
+        target.bezierCurveTo(
+          -w * 0.43,
+          -h * 0.12,
+          -w * (shoulder + 0.045) + sideWobble,
+          -h * 0.42,
+          -w * shoulder + sideWobble,
+          -h * 0.68,
+        );
+        target.bezierCurveTo(
+          -w * (shoulder + 0.005) + sideWobble,
+          -h * 0.86,
+          -w * 0.36,
+          -h * (crown - 0.045),
+          -w * 0.2,
+          -h * (crown - 0.035),
+        );
+
+        if (shape.rim === "point") {
+          target.bezierCurveTo(
+            -w * 0.12,
+            -h * (crown + shape.peak * 0.28),
+            -w * 0.055,
+            -h * (crown + shape.peak),
+            w * 0.012,
+            -h * (crown + shape.peak * 0.9),
+          );
+          target.bezierCurveTo(
+            w * 0.09,
+            -h * (crown + shape.peak * 0.55),
+            w * 0.12,
+            -h * (crown + 0.015),
+            w * 0.23,
+            -h * (crown - 0.035),
+          );
+        } else if (shape.rim === "ruffled") {
+          target.bezierCurveTo(
+            -w * 0.13,
+            -h * (crown + ripple * 0.65),
+            -w * 0.105,
+            -h * (crown - ripple * 0.25),
+            -w * 0.045,
+            -h * (crown - ripple * 0.05),
+          );
+          target.bezierCurveTo(
+            w * 0.005,
+            -h * (crown + ripple * 0.82),
+            w * 0.075,
+            -h * (crown + ripple * 0.78),
+            w * 0.12,
+            -h * (crown + ripple * 0.18),
+          );
+          target.bezierCurveTo(
+            w * 0.16,
+            -h * (crown - ripple * 0.18),
+            w * 0.18,
+            -h * (crown - ripple * 0.04),
+            w * 0.23,
+            -h * (crown - 0.035),
+          );
+        } else {
+          target.bezierCurveTo(
+            -w * 0.105,
+            -h * (crown + ripple),
+            w * 0.055,
+            -h * (crown + ripple * 0.75),
+            w * 0.23,
+            -h * (crown - 0.035),
+          );
+        }
+
+        target.bezierCurveTo(
+          w * 0.39,
+          -h * (crown - 0.16),
+          w * (shoulder + 0.055),
+          -h * 0.88,
+          w * shoulder,
+          -h * 0.67,
+        );
+        target.bezierCurveTo(
+          w * (shoulder + 0.045),
+          -h * 0.41,
+          w * 0.43,
+          -h * 0.12,
+          w * 0.14,
+          0,
+        );
+        target.quadraticCurveTo(0, h * 0.045, -w * 0.14, 0);
+        target.closePath();
+      }
+
+      function drawTulipPetal(
+        target,
+        x,
+        y,
+        width,
+        height,
+        palette,
+        rotation,
+        variation = 0,
+        lightSide = 0,
+        shape = TULIP_SHAPES[0],
+      ) {
+        target.save();
+        target.translate(x, y);
+        target.rotate(rotation);
+
+        const w = width;
+        const h = height;
+        tulipTepalPath(target, w, h, variation, shape);
+
+        const body = target.createLinearGradient(
+          -w * 0.58,
+          -h * 0.2,
+          w * 0.48,
+          -h * 0.98,
+        );
+        body.addColorStop(0, palette.shadow);
+        body.addColorStop(0.2, palette.base);
+        body.addColorStop(0.52, palette.mid);
+        body.addColorStop(0.82, palette.light);
+        body.addColorStop(1, palette.highlight);
+        target.fillStyle = body;
+        target.fill();
+
+        target.save();
+        target.clip();
+
+        // Soft neutral shadows preserve the shape without making white petals grey.
+        const sideShade = target.createLinearGradient(
+          -w * 0.58,
+          0,
+          w * 0.58,
+          0,
+        );
+        sideShade.addColorStop(0, "rgba(74, 66, 54, 0.19)");
+        sideShade.addColorStop(0.17, "rgba(112, 101, 82, 0.075)");
+        sideShade.addColorStop(0.48, "rgba(255, 255, 250, 0.08)");
+        sideShade.addColorStop(0.82, "rgba(116, 106, 91, 0.055)");
+        sideShade.addColorStop(1, "rgba(74, 66, 54, 0.14)");
+        target.fillStyle = sideShade;
+        target.fillRect(-w, -h * 1.08, w * 2, h * 1.12);
+
+        const glow = target.createLinearGradient(
+          -w * 0.18 + lightSide * w * 0.08,
+          -h * 0.12,
+          w * 0.12 + lightSide * w * 0.08,
+          -h,
+        );
+        glow.addColorStop(0, "rgba(255, 255, 248, 0.025)");
+        glow.addColorStop(0.46, "rgba(255, 255, 252, 0.12)");
+        glow.addColorStop(0.82, "rgba(255, 255, 255, 0.3)");
+        glow.addColorStop(1, "rgba(255, 255, 255, 0.2)");
+        target.fillStyle = glow;
+        target.fillRect(-w * 0.34, -h, w * 0.68, h);
+
+        // Fine veins are intentionally subtle on the white petals.
+        for (let i = -2; i <= 2; i++) {
+          const offset = i / 2;
+          target.beginPath();
+          target.moveTo(offset * w * 0.045, -h * 0.06);
+          target.quadraticCurveTo(
+            offset * w * 0.13 + variation * w * 0.01,
+            -h * 0.42,
+            offset * w * 0.29,
+            -h * (0.83 + Math.abs(offset) * 0.025),
+          );
+          target.strokeStyle =
+            i === 0
+              ? "rgba(151, 143, 127, 0.17)"
+              : "rgba(166, 157, 142, 0.075)";
+          target.lineWidth = i === 0 ? 0.95 : 0.65;
+          target.stroke();
+        }
+
+        // A restrained warm edge catches the light along the curved rim.
+        const rimGlow = target.createLinearGradient(0, -h * 0.78, 0, -h);
+        rimGlow.addColorStop(0, "rgba(255,255,255,0)");
+        rimGlow.addColorStop(1, "rgba(255,255,255,0.25)");
+        target.fillStyle = rimGlow;
+        target.fillRect(-w, -h, w * 2, h * 0.28);
+        target.restore();
+
+        tulipTepalPath(target, w, h, variation, shape);
+        target.strokeStyle = "rgba(255, 255, 249, 0.52)";
+        target.lineWidth = 0.85;
+        target.stroke();
+        target.restore();
+      }
+
+      function drawTulipBud(target, palette, variant, shape) {
+        const cx = TULIP_SPRITE_WIDTH / 2;
+        const baseY = TULIP_FLOWER_BASE_Y;
+        const variation = (variant / (TULIP_SHAPES.length - 1)) * 2 - 1;
+        const widthScale = shape.width * 0.92;
+        const heightScale = shape.height * 0.94;
+
+        // Three overlapping tepals form a closed, softly tapered white bud.
+        drawTulipPetal(
+          target,
+          cx - 11,
+          baseY + 1,
+          55 * widthScale,
+          126 * heightScale,
+          palette,
+          -0.085,
+          variation * 0.5,
+          -1,
+          shape,
+        );
+        drawTulipPetal(
+          target,
+          cx + 11,
+          baseY + 1,
+          55 * widthScale,
+          127 * heightScale,
+          palette,
+          0.085,
+          -variation * 0.5,
+          1,
+          shape,
+        );
+        drawTulipPetal(
+          target,
+          cx + variation * 1.8,
+          baseY,
+          61 * widthScale,
+          137 * heightScale,
+          palette,
+          variation * 0.014,
+          variation * 0.35,
+          0,
+          shape,
+        );
+
+        // Green sepals at the base make the closed bud read as a real tulip.
+        target.save();
+        const sepal = target.createLinearGradient(
+          cx - 20,
+          baseY - 26,
+          cx + 20,
+          baseY,
+        );
+        sepal.addColorStop(0, "#244f2d");
+        sepal.addColorStop(0.5, "#5e9144");
+        sepal.addColorStop(1, "#315f34");
+        target.fillStyle = sepal;
+        target.beginPath();
+        target.moveTo(cx - 11, baseY - 1);
+        target.quadraticCurveTo(cx - 21, baseY - 13, cx - 19, baseY - 25);
+        target.quadraticCurveTo(cx - 8, baseY - 14, cx, baseY - 7);
+        target.quadraticCurveTo(cx + 10, baseY - 16, cx + 19, baseY - 24);
+        target.quadraticCurveTo(cx + 20, baseY - 10, cx + 11, baseY);
+        target.closePath();
+        target.fill();
+        target.restore();
+      }
+
+      function createTulipBloomSprite(palette, stage, variant) {
+        const sprite = makeCanvas(TULIP_SPRITE_WIDTH, TULIP_SPRITE_HEIGHT);
+        const flowerCtx = sprite.getContext("2d");
+        const cx = TULIP_SPRITE_WIDTH / 2;
+        const baseY = TULIP_FLOWER_BASE_Y;
+        const shape = TULIP_SHAPES[variant];
+        const variation = (variant / (TULIP_SHAPES.length - 1)) * 2 - 1;
+
+        const baseShadow = flowerCtx.createRadialGradient(
+          cx,
+          baseY - 4,
+          1,
+          cx,
+          baseY - 4,
+          43,
+        );
+        baseShadow.addColorStop(0, "rgba(91, 83, 68, 0.18)");
+        baseShadow.addColorStop(0.55, "rgba(107, 98, 82, 0.07)");
+        baseShadow.addColorStop(1, "rgba(107, 98, 82, 0)");
+        flowerCtx.fillStyle = baseShadow;
+        flowerCtx.beginPath();
+        flowerCtx.ellipse(cx, baseY - 4, 43, 13, 0, 0, TAU);
+        flowerCtx.fill();
+
+        if (stage === "bud") {
+          drawTulipBud(flowerCtx, palette, variant, shape);
+          return sprite;
+        }
+
+        const open = stage === "open";
+        const backCenterHeight = (open ? 145 : 137) * shape.height;
+        const backSideHeight = (open ? 131 : 126) * shape.height;
+        const backWidth = (open ? 68 : 64) * shape.width;
+        const sideOffset = (open ? 28 : 24) * shape.width;
+        const sideAngle = open ? 0.23 : 0.15;
+
+        // Rear petals create the high back and rounded shoulders of the cup.
+        drawTulipPetal(
+          flowerCtx,
+          cx - sideOffset,
+          baseY,
+          backWidth,
+          backSideHeight + variation * 2,
+          palette,
+          -sideAngle - variation * 0.012,
+          -variation * 0.7,
+          -1,
+          shape,
+        );
+        drawTulipPetal(
+          flowerCtx,
+          cx + sideOffset,
+          baseY,
+          backWidth,
+          backSideHeight - variation * 1.5,
+          palette,
+          sideAngle - variation * 0.012,
+          variation * 0.7,
+          1,
+          shape,
+        );
+        drawTulipPetal(
+          flowerCtx,
+          cx + variation * 1.4,
+          baseY - 1,
+          (backWidth + 2) * (open ? 1 : 1.015),
+          backCenterHeight,
+          palette,
+          variation * 0.012,
+          variation * 0.4,
+          0,
+          shape,
+        );
+
+        // Front petals overlap the back layer and create a natural, uneven rim.
+        const frontHeight = (open ? 121 : 116) * shape.height;
+        const frontWidth = (open ? 64 : 60) * shape.width;
+        const frontOffset = (open ? 17 : 14) * shape.width;
+        const frontAngle = open ? 0.105 : 0.065;
+
+        drawTulipPetal(
+          flowerCtx,
+          cx - frontOffset,
+          baseY + 2,
+          frontWidth,
+          frontHeight + variation,
+          palette,
+          -frontAngle,
+          variation * 0.6,
+          -1,
+          shape,
+        );
+        drawTulipPetal(
+          flowerCtx,
+          cx + frontOffset,
+          baseY + 2,
+          frontWidth,
+          frontHeight - variation,
+          palette,
+          frontAngle,
+          -variation * 0.6,
+          1,
+          shape,
+        );
+        drawTulipPetal(
+          flowerCtx,
+          cx + variation * 1.6,
+          baseY + 3,
+          (frontWidth + 1) * (shape.name === "open" ? 1.03 : 1),
+          frontHeight - 5,
+          palette,
+          variation * 0.01,
+          variation * 0.3,
+          0,
+          shape,
+        );
+
+        return sprite;
+      }
+
+      function createTulipBloomSprites() {
+        const stages = ["bud", "partial", "open"];
+        const sprites = [];
+
+        for (let p = 0; p < TULIP_PALETTES.length; p++) {
+          sprites[p] = {};
+          for (const stage of stages) {
+            sprites[p][stage] = [];
+            for (let variant = 0; variant < TULIP_SHAPES.length; variant++) {
+              sprites[p][stage].push(
+                createTulipBloomSprite(TULIP_PALETTES[p], stage, variant),
+              );
+            }
+          }
+        }
+
+        return sprites;
+      }
+
+      const tulipBloomSprites = createTulipBloomSprites();
+
+      // ============================================================
+      // CACHED PLANT SPRITES
+      // ============================================================
+
+      function createLilyPlantSprite(variant) {
+        const spriteWidth = 190;
+        const spriteHeight = 360;
+        const centerX = spriteWidth / 2;
+        const sprite = makeCanvas(spriteWidth, spriteHeight);
+        const plantCtx = sprite.getContext("2d");
+
+        function lanceLeaf(baseX, baseY, angle, length, width, shade) {
+          plantCtx.save();
+          plantCtx.translate(baseX, baseY);
+          plantCtx.rotate(angle);
+          const leafGradient = plantCtx.createLinearGradient(
+            0,
+            -width * 0.2,
+            length,
+            width * 0.25,
+          );
+          leafGradient.addColorStop(0, "#244b2e");
+          leafGradient.addColorStop(0.28, shade ? "#477d3d" : "#3b7338");
+          leafGradient.addColorStop(0.74, shade ? "#6f9b4c" : "#5b9144");
+          leafGradient.addColorStop(1, "#a8c875");
+          plantCtx.beginPath();
+          plantCtx.moveTo(0, 0);
+          plantCtx.bezierCurveTo(
+            length * 0.18,
+            -width * 0.63,
+            length * 0.63,
+            -width * 0.66,
+            length,
+            0,
+          );
+          plantCtx.bezierCurveTo(
+            length * 0.66,
+            width * 0.52,
+            length * 0.18,
+            width * 0.48,
+            0,
+            0,
+          );
+          plantCtx.closePath();
+          plantCtx.fillStyle = leafGradient;
+          plantCtx.fill();
+          plantCtx.beginPath();
+          plantCtx.moveTo(1, 0);
+          plantCtx.quadraticCurveTo(length * 0.48, width * 0.035, length, 0);
+          plantCtx.strokeStyle = "rgba(211, 233, 164, 0.36)";
+          plantCtx.lineWidth = 0.95;
+          plantCtx.stroke();
+          plantCtx.restore();
+        }
+
+        const leafSets = [
+          [
+            [95, 67, -0.68, 77, 12, 0],
+            [95, 111, 3.78, 81, 13, 1],
+            [95, 158, -0.3, 66, 11, 0],
+            [95, 207, 3.55, 72, 12, 1],
+            [95, 258, -0.76, 63, 10, 0],
+            [95, 302, 3.82, 51, 9, 1],
+          ],
+          [
+            [95, 73, 3.83, 82, 13, 1],
+            [95, 118, -0.5, 76, 12, 0],
+            [95, 166, 3.57, 70, 12, 1],
+            [95, 213, -0.76, 73, 13, 0],
+            [95, 265, 3.96, 62, 11, 1],
+            [95, 306, -0.4, 48, 9, 0],
+          ],
+          [
+            [95, 66, -0.52, 72, 12, 0],
+            [95, 112, 3.98, 86, 14, 1],
+            [95, 163, -0.82, 81, 13, 0],
+            [95, 209, 3.62, 67, 11, 1],
+            [95, 258, -0.48, 69, 12, 0],
+            [95, 305, 3.9, 53, 9, 1],
+          ],
+        ];
+        for (const leafData of leafSets[variant]) lanceLeaf(...leafData);
+
+        const stemGradient = plantCtx.createLinearGradient(
+          centerX - 4,
+          0,
+          centerX + 5,
+          0,
+        );
+        stemGradient.addColorStop(0, "#2c5d34");
+        stemGradient.addColorStop(0.38, "#5f9847");
+        stemGradient.addColorStop(0.72, "#86ae55");
+        stemGradient.addColorStop(1, "#315f34");
+        plantCtx.beginPath();
+        plantCtx.moveTo(centerX, spriteHeight);
+        plantCtx.bezierCurveTo(
+          centerX - 1,
+          spriteHeight * 0.68,
+          centerX + 1.5,
+          spriteHeight * 0.3,
+          centerX,
+          0,
+        );
+        plantCtx.strokeStyle = stemGradient;
+        plantCtx.lineWidth = 5.2;
+        plantCtx.lineCap = "round";
+        plantCtx.stroke();
+        plantCtx.beginPath();
+        plantCtx.moveTo(centerX - 1.1, spriteHeight - 2);
+        plantCtx.bezierCurveTo(
+          centerX - 1.2,
+          spriteHeight * 0.64,
+          centerX + 0.3,
+          spriteHeight * 0.27,
+          centerX - 0.4,
+          4,
+        );
+        plantCtx.strokeStyle = "rgba(211, 238, 167, 0.3)";
+        plantCtx.lineWidth = 1.05;
+        plantCtx.stroke();
+        plantCtx.lineCap = "round";
+        plantCtx.lineJoin = "round";
+        if (variant >= 1) {
+          plantCtx.beginPath();
+          plantCtx.moveTo(centerX, 10);
+          plantCtx.quadraticCurveTo(70, 23, 42, 53);
+          plantCtx.strokeStyle = "#4e8740";
+          plantCtx.lineWidth = 3.4;
+          plantCtx.stroke();
+        }
+        if (variant >= 2) {
+          plantCtx.beginPath();
+          plantCtx.moveTo(centerX + 1, 17);
+          plantCtx.quadraticCurveTo(124, 29, 151, 61);
+          plantCtx.strokeStyle = "#4e8740";
+          plantCtx.lineWidth = 3.2;
+          plantCtx.stroke();
+        }
+        return sprite;
+      }
+
+      function createTulipPlantSprite(variant) {
+        const sprite = makeCanvas(170, 310);
+        const plantCtx = sprite.getContext("2d");
+
+        function leaf(startX, startY, endX, endY, width, variation = 0) {
+          const dx = endX - startX;
+          const dy = endY - startY;
+          const angle = Math.atan2(dy, dx);
+          const length = Math.hypot(dx, dy);
+          plantCtx.save();
+          plantCtx.translate(startX, startY);
+          plantCtx.rotate(angle);
+          const gradient = plantCtx.createLinearGradient(
+            0,
+            -width,
+            length,
+            width,
+          );
+          gradient.addColorStop(0, "#285b32");
+          gradient.addColorStop(0.28, "#477f3b");
+          gradient.addColorStop(0.62, "#74a94b");
+          gradient.addColorStop(1, "#9abd68");
+          plantCtx.beginPath();
+          plantCtx.moveTo(0, 0);
+          plantCtx.bezierCurveTo(
+            length * 0.18,
+            -width * 0.78,
+            length * 0.68,
+            -width * (0.84 + variation * 0.04),
+            length,
+            0,
+          );
+          plantCtx.bezierCurveTo(
+            length * 0.74,
+            width * (0.55 + variation * 0.03),
+            length * 0.24,
+            width * 0.48,
+            0,
+            0,
+          );
+          plantCtx.closePath();
+          plantCtx.fillStyle = gradient;
+          plantCtx.fill();
+          plantCtx.beginPath();
+          plantCtx.moveTo(1, 0);
+          plantCtx.bezierCurveTo(
+            length * 0.28,
+            -width * 0.015,
+            length * 0.68,
+            width * 0.02,
+            length,
+            0,
+          );
+          plantCtx.strokeStyle = "rgba(218, 239, 173, 0.48)";
+          plantCtx.lineWidth = 1.15;
+          plantCtx.stroke();
+          for (let i = 1; i <= 4; i++) {
+            const position = i / 5;
+            plantCtx.beginPath();
+            plantCtx.moveTo(length * position, 0);
+            plantCtx.quadraticCurveTo(
+              length * (position + 0.09),
+              -width * 0.34,
+              length * (position + 0.17),
+              -width * 0.43,
+            );
+            plantCtx.strokeStyle = "rgba(214, 236, 166, 0.16)";
+            plantCtx.lineWidth = 0.65;
+            plantCtx.stroke();
+            plantCtx.beginPath();
+            plantCtx.moveTo(length * position, 0);
+            plantCtx.quadraticCurveTo(
+              length * (position + 0.08),
+              width * 0.24,
+              length * (position + 0.14),
+              width * 0.31,
+            );
+            plantCtx.strokeStyle = "rgba(29, 79, 39, 0.16)";
+            plantCtx.lineWidth = 0.65;
+            plantCtx.stroke();
+          }
+          const sheen = plantCtx.createLinearGradient(0, -width, length, 0);
+          sheen.addColorStop(0, "rgba(255,255,255,0)");
+          sheen.addColorStop(0.58, "rgba(236,249,190,0.10)");
+          sheen.addColorStop(1, "rgba(255,255,255,0)");
+          plantCtx.fillStyle = sheen;
+          plantCtx.fill();
+          plantCtx.restore();
+        }
+
+        if (variant === 0) {
+          leaf(83, 264, 18, 88, 22, 0.2);
+          leaf(82, 226, 151, 105, 19, -0.1);
+          leaf(82, 286, 57, 178, 13, 0.1);
+        } else if (variant === 1) {
+          leaf(83, 263, 31, 106, 23, -0.1);
+          leaf(82, 225, 151, 126, 17, 0.2);
+          leaf(82, 284, 48, 190, 14, 0.1);
+        } else {
+          leaf(83, 260, 17, 122, 21, 0.1);
+          leaf(82, 225, 155, 89, 20, -0.2);
+          leaf(82, 283, 58, 172, 14, -0.1);
+        }
+
+        const stemGradient = plantCtx.createLinearGradient(75, 0, 91, 0);
+        stemGradient.addColorStop(0, "#285b32");
+        stemGradient.addColorStop(0.32, "#477f3d");
+        stemGradient.addColorStop(0.68, "#6c9f49");
+        stemGradient.addColorStop(1, "#326b38");
+        plantCtx.beginPath();
+        plantCtx.moveTo(83, 310);
+        plantCtx.bezierCurveTo(80, 224, 85, 104, 83, 0);
+        plantCtx.strokeStyle = stemGradient;
+        plantCtx.lineWidth = 5.4;
+        plantCtx.lineCap = "round";
+        plantCtx.stroke();
+        plantCtx.beginPath();
+        plantCtx.moveTo(81.6, 307);
+        plantCtx.bezierCurveTo(79.5, 218, 83.5, 103, 82.4, 5);
+        plantCtx.strokeStyle = "rgba(207, 234, 158, 0.34)";
+        plantCtx.lineWidth = 1.15;
+        plantCtx.stroke();
+        return sprite;
+      }
+
+      const lilyPlantSprites = [0, 1, 2].map(createLilyPlantSprite);
+      const tulipPlantSprites = [0, 1, 2].map(createTulipPlantSprite);
+
+      // ============================================================
+      // STATIC BACKGROUND
+      // ============================================================
+
+      function drawBackdropLeaf(target, x, y, length, width, angle, color) {
+        target.save();
+        target.translate(x, y);
+        target.rotate(angle);
+        const gradient = target.createLinearGradient(-width, 0, width, -length);
+        if (color < 0.5) {
+          gradient.addColorStop(0, "#285e35");
+          gradient.addColorStop(0.5, "#589349");
+          gradient.addColorStop(1, "#a6c979");
+        } else {
+          gradient.addColorStop(0, "#28643a");
+          gradient.addColorStop(0.48, "#6ba04f");
+          gradient.addColorStop(1, "#b2cd7a");
+        }
+        target.beginPath();
+        target.moveTo(0, 0);
+        target.bezierCurveTo(
+          -width * 0.78,
+          -length * 0.28,
+          -width * 0.68,
+          -length * 0.76,
+          0,
+          -length,
+        );
+        target.bezierCurveTo(
+          width * 0.92,
+          -length * 0.72,
+          width * 1.05,
+          -length * 0.2,
+          0,
+          0,
+        );
+        target.closePath();
+        target.fillStyle = gradient;
+        target.fill();
+        target.beginPath();
+        target.moveTo(0, -2);
+        target.quadraticCurveTo(width * 0.08, -length * 0.48, 0, -length);
+        target.strokeStyle = "rgba(213, 238, 166, 0.24)";
+        target.lineWidth = 0.75;
+        target.stroke();
+        target.restore();
+      }
+
+      function createBackdrop() {
+        const layer = makeCanvas(W, H);
+        const backCtx = layer.getContext("2d");
+        const backRandom = makeRandom(20261203);
+        const sky = backCtx.createLinearGradient(0, 0, 0, H);
+        sky.addColorStop(0, "#85b96f");
+        sky.addColorStop(0.22, "#7eaf5e");
+        sky.addColorStop(0.49, "#65974d");
+        sky.addColorStop(0.72, "#457c3e");
+        sky.addColorStop(1, "#285b34");
+        backCtx.fillStyle = sky;
+        backCtx.fillRect(0, 0, W, H);
+
+        for (let i = 0; i < 58; i++) {
+          const x = (i / 57) * W;
+          const height = H * (0.075 + (i % 8) * 0.018);
+          const drift = (backRandom() - 0.5) * 22;
+          backCtx.beginPath();
+          backCtx.moveTo(x - 28, H * 0.51);
+          backCtx.quadraticCurveTo(
+            x - 36 + drift,
+            H * 0.5 - height * 0.68,
+            x + drift,
+            H * 0.5 - height,
+          );
+          backCtx.quadraticCurveTo(
+            x + 33 + drift,
+            H * 0.5 - height * 0.42,
+            x + 17,
+            H * 0.51,
+          );
+          backCtx.closePath();
+          backCtx.fillStyle =
+            i % 2 === 0 ? "rgba(89, 145, 62, 0.27)" : "rgba(44, 111, 52, 0.23)";
+          backCtx.fill();
+        }
+
+        const sunlight = backCtx.createRadialGradient(
+          W * 0.52,
+          H * 0.06,
+          0,
+          W * 0.52,
+          H * 0.06,
+          H * 0.9,
+        );
+        sunlight.addColorStop(0, "rgba(255, 246, 207, 0.43)");
+        sunlight.addColorStop(0.24, "rgba(255, 238, 190, 0.2)");
+        sunlight.addColorStop(0.62, "rgba(214, 235, 164, 0.055)");
+        sunlight.addColorStop(1, "rgba(255, 255, 255, 0)");
+        backCtx.fillStyle = sunlight;
+        backCtx.fillRect(0, 0, W, H);
+
+        const leafCount = clamp(Math.floor(W / 12), 55, 175);
+        for (let i = 0; i < leafCount; i++) {
+          drawBackdropLeaf(
+            backCtx,
+            backRandom() * W,
+            H * (0.43 + backRandom() * 0.62),
+            42 + backRandom() * H * 0.14,
+            5 + backRandom() * 10,
+            -0.9 + backRandom() * 1.8,
+            backRandom(),
+          );
+        }
+
+        for (let group = 0; group < 3; group++) {
+          backCtx.beginPath();
+          const count = clamp(Math.floor((W * 0.15) / 3), 40, 115);
+          for (let i = 0; i < count; i++) {
+            const x = backRandom() * W;
+            const y = H * (0.78 + backRandom() * 0.28);
+            const length = 14 + backRandom() * H * 0.085;
+            const lean = -0.7 + backRandom() * 1.4;
+            backCtx.moveTo(x, y);
+            backCtx.quadraticCurveTo(
+              x + lean * length * 0.55,
+              y - length * 0.56,
+              x + lean * length * 0.72,
+              y - length,
+            );
+          }
+          backCtx.strokeStyle = [
+            "rgba(139, 183, 91, 0.55)",
+            "rgba(82, 145, 67, 0.7)",
+            "rgba(173, 197, 106, 0.42)",
+          ][group];
+          backCtx.lineWidth = group === 1 ? 1.2 : 1;
+          backCtx.stroke();
+        }
+
+        const ground = backCtx.createLinearGradient(0, H * 0.52, 0, H);
+        ground.addColorStop(0, "rgba(37, 94, 44, 0)");
+        ground.addColorStop(0.55, "rgba(24, 80, 39, 0.035)");
+        ground.addColorStop(1, "rgba(15, 61, 34, 0.17)");
+        backCtx.fillStyle = ground;
+        backCtx.fillRect(0, H * 0.5, W, H * 0.5);
+
+        const vignette = backCtx.createRadialGradient(
+          W * 0.5,
+          H * 0.43,
+          H * 0.12,
+          W * 0.5,
+          H * 0.43,
+          H * 1.05,
+        );
+        vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
+        vignette.addColorStop(0.78, "rgba(0, 0, 0, 0.015)");
+        vignette.addColorStop(1, "rgba(0, 0, 0, 0.075)");
+        backCtx.fillStyle = vignette;
+        backCtx.fillRect(0, 0, W, H);
+        return layer;
+      }
+
+      // ============================================================
+      // GARDEN LAYOUT: 50% WHITE TULIPS, 50% PINK LILIES
+      // ============================================================
+
+      function getFlowerCount() {
+        const area = W * H;
+        let desired;
+        if (coarsePointer || W < 720) {
+          desired = clamp(Math.round(area / 4500), 85, 175);
+          desired *= lowPowerDevice ? 0.9 : 1;
+        } else {
+          desired = clamp(Math.round(area / 5800), 130, 350);
+          desired *= lowPowerDevice ? 0.78 : 1;
+        }
+        return Math.round(desired * 2);
+      }
+
+      function chooseLilyStage() {
+        const roll = random();
+        if (roll < 0.12) return "bud";
+        if (roll < 0.42) return "partial";
+        return "open";
+      }
+
+      function chooseTulipStage() {
+        const roll = random();
+        if (roll < 0.1) return "bud";
+        if (roll < 0.67) return "partial";
+        return "open";
+      }
+
+      function createGarden(count) {
+        flowers = [];
+        seed = 20261203;
+        for (let i = 0; i < count; i++) {
+          const type = i % 2 === 0 ? "tulip" : "lily";
+          const isTulip = type === "tulip";
+          const depth = random();
+          const scale = lerp(0.48, 1.35, depth);
+          const stage = isTulip ? chooseTulipStage() : chooseLilyStage();
+          const paletteCount = isTulip
+            ? TULIP_PALETTES.length
+            : LILY_PALETTES.length;
+          const palette = Math.floor(random() * paletteCount);
+          const variant = Math.floor(random() * 3);
+          const tulipShape = Math.floor(random() * TULIP_SHAPES.length);
+          const plantVariant = isTulip
+            ? Math.floor(random() * 3)
+            : random() < 0.36
+              ? 0
+              : random() < 0.53
+                ? 1
+                : 2;
+          const heads = [];
+
+          if (!isTulip && plantVariant >= 1) {
+            const sideStage = chooseLilyStage();
+            const sidePalette = Math.floor(random() * LILY_PALETTES.length);
+            const sideVariant = Math.floor(random() * 3);
+            heads.push({
+              sprite: lilyBloomSprites[sidePalette][sideStage][sideVariant],
+              xRatio: -53 / 190,
+              yRatio: 50 / 360,
+              scale: 0.72 + random() * 0.08,
+              angle: -0.2 - random() * 0.08,
+            });
+          }
+          if (!isTulip && plantVariant >= 2) {
+            const sideStage = random() < 0.58 ? "bud" : chooseLilyStage();
+            const sidePalette = Math.floor(random() * LILY_PALETTES.length);
+            const sideVariant = Math.floor(random() * 3);
+            heads.push({
+              sprite: lilyBloomSprites[sidePalette][sideStage][sideVariant],
+              xRatio: 56 / 190,
+              yRatio: 61 / 360,
+              scale: 0.65 + random() * 0.08,
+              angle: 0.2 + random() * 0.08,
+            });
+          }
+
+          const headWidthBase = isTulip
+            ? (stage === "bud"
+                ? rand(43, 54)
+                : stage === "open"
+                  ? rand(72, 86)
+                  : rand(61, 75)) * rand(0.94, 1.07)
+            : stage === "bud"
+              ? rand(45, 54)
+              : stage === "open"
+                ? rand(102, 116)
+                : rand(88, 101);
+          const headHeightBase = isTulip
+            ? (stage === "bud"
+                ? rand(76, 91)
+                : stage === "open"
+                  ? rand(73, 87)
+                  : rand(68, 81)) * rand(0.94, 1.08)
+            : stage === "bud"
+              ? rand(94, 108)
+              : stage === "open"
+                ? rand(95, 108)
+                : rand(100, 113);
+
+          flowers.push({
+            type,
+            nx: random(),
+            depth,
+            scale,
+            baseYRatio: 0.22 + depth * 0.91,
+            stemRatio: 0.2 + depth * 0.09,
+            headWidthBase,
+            headHeightBase,
+            stage,
+            palette,
+            variant,
+            tulipShape: isTulip ? tulipShape : null,
+            sprite: isTulip
+              ? tulipBloomSprites[palette][stage][tulipShape]
+              : lilyBloomSprites[palette][stage][variant],
+            plantSprite: isTulip
+              ? tulipPlantSprites[plantVariant]
+              : lilyPlantSprites[plantVariant],
+            heads,
+            phase: rand(0, TAU),
+            speed: rand(0.55, 0.95),
+            sway: rand(0.72, 1.12),
+            currentLean: 0,
+            targetLean: 0,
+            headX: 0,
+            headY: 0,
+            x: 0,
+            y: 0,
+            stem: 0,
+            headWidth: 0,
+            headHeight: 0,
+          });
+        }
+        layoutFlowers();
+      }
+
+      function layoutFlowers() {
+        for (const flower of flowers) {
+          flower.x = flower.nx * W;
+          flower.y = H * flower.baseYRatio;
+          flower.stem = H * flower.stemRatio * flower.scale;
+          flower.headX = flower.x;
+          flower.headY = flower.y - flower.stem;
+          flower.headWidth = flower.headWidthBase * flower.scale;
+          flower.headHeight = flower.headHeightBase * flower.scale;
+        }
+        flowers.sort((a, b) => a.y - b.y);
+        buildFlowerGrid();
+      }
+
+      // ============================================================
+      // SPATIAL GRID FOR POINTER INTERACTION
+      // ============================================================
+
+      function buildFlowerGrid() {
+        flowerGrid = new Map();
+        for (const flower of flowers) {
+          const column = Math.floor(flower.headX / GRID_SIZE);
+          const row = Math.floor(flower.headY / GRID_SIZE);
+          const key = column + ":" + row;
+          let cell = flowerGrid.get(key);
+          if (!cell) {
+            cell = [];
+            flowerGrid.set(key, cell);
+          }
+          cell.push(flower);
+        }
+        affectedFlowers.length = 0;
+      }
+
+      function updatePointerTargets() {
+        for (let i = 0; i < affectedFlowers.length; i++)
+          affectedFlowers[i].targetLean = 0;
+        affectedFlowers.length = 0;
+        if (!pointer.active) return;
+        const searchRadius = 215;
+        const minColumn = Math.floor((pointer.x - searchRadius) / GRID_SIZE);
+        const maxColumn = Math.floor((pointer.x + searchRadius) / GRID_SIZE);
+        const minRow = Math.floor((pointer.y - searchRadius) / GRID_SIZE);
+        const maxRow = Math.floor((pointer.y + searchRadius) / GRID_SIZE);
+        for (let column = minColumn; column <= maxColumn; column++) {
+          for (let row = minRow; row <= maxRow; row++) {
+            const cell = flowerGrid.get(column + ":" + row);
+            if (!cell) continue;
+            for (let i = 0; i < cell.length; i++) {
+              const flower = cell[i];
+              const dx = pointer.x - flower.headX;
+              const dy = pointer.y - flower.headY;
+              const distanceSquared = dx * dx + dy * dy;
+              const radius = 128 + flower.scale * 58;
+              if (distanceSquared >= radius * radius) continue;
+              const distance = Math.sqrt(distanceSquared);
+              const influence = Math.pow(1 - distance / radius, 1.45);
+              const horizontalDirection =
+                Math.abs(dx) < 1
+                  ? pointer.x < flower.headX
+                    ? -1
+                    : 1
+                  : dx / distance;
+              const pressStrength = pointer.down ? 1.35 : 1;
+              flower.targetLean =
+                -horizontalDirection *
+                influence *
+                42 *
+                flower.scale *
+                pressStrength;
+              affectedFlowers.push(flower);
+            }
+          }
+        }
+      }
+
+      // ============================================================
+      // POINTER + TOUCH INPUT
+      // ============================================================
+
+      function setPointerPosition(event) {
+        pointer.x = event.clientX;
+        pointer.y = event.clientY;
+        pointer.type = event.pointerType || "mouse";
+        pointer.active = true;
+        updatePointerTargets();
+      }
+
+      function handlePointerMove(event) {
+        setPointerPosition(event);
+      }
+      function handlePointerDown(event) {
+        pointer.down = true;
+        setPointerPosition(event);
+        if (canvas.setPointerCapture) {
+          try {
+            canvas.setPointerCapture(event.pointerId);
+          } catch (_) {
+            /* optional */
+          }
+        }
+      }
+      function handlePointerUp(event) {
+        pointer.down = false;
+        if (event.pointerType && event.pointerType !== "mouse")
+          pointer.active = false;
+        updatePointerTargets();
+      }
+      function handlePointerLeave() {
+        if (pointer.down) return;
+        pointer.active = false;
+        updatePointerTargets();
+      }
+      function handlePointerCancel() {
+        pointer.down = false;
+        pointer.active = false;
+        updatePointerTargets();
+      }
+
+      canvas.addEventListener("pointermove", handlePointerMove, {
+        passive: true,
+      });
+      canvas.addEventListener("pointerdown", handlePointerDown, {
+        passive: true,
+      });
+      canvas.addEventListener("pointerleave", handlePointerLeave, {
+        passive: true,
+      });
+      canvas.addEventListener("pointercancel", handlePointerCancel, {
+        passive: true,
+      });
+      window.addEventListener("pointerup", handlePointerUp, { passive: true });
+
+      // ============================================================
+      // FLOWER RENDERING
+      // ============================================================
+
+      function drawLilyHead(sprite, x, y, width, height, angle = 0) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.drawImage(
+          sprite,
+          -width * 0.5,
+          -height * LILY_BASE_RATIO,
+          width,
+          height,
+        );
+        ctx.restore();
+      }
+
+      function drawTulipHead(sprite, x, y, width, height, angle = 0) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(angle);
+        ctx.drawImage(
+          sprite,
+          -width * 0.5,
+          -height * TULIP_BASE_RATIO,
+          width,
+          height,
+        );
+        ctx.restore();
+      }
+
+      function drawFlower(flower, dt) {
+        const interactionEase = 1 - Math.exp(-dt * 9);
+        flower.currentLean = lerp(
+          flower.currentLean,
+          flower.targetLean,
+          interactionEase,
+        );
+        const windStrength = reducedMotion ? 0.22 : 1;
+        const breeze =
+          Math.sin(time * flower.speed + flower.phase) *
+          flower.sway *
+          windStrength;
+        const interactionAngle = clamp(
+          flower.currentLean / Math.max(flower.stem, 80),
+          -0.19,
+          0.19,
+        );
+        const angle = breeze * 0.045 + interactionAngle;
+        const plantWidth = flower.stem * 0.54;
+
+        ctx.save();
+        ctx.translate(flower.x, flower.y);
+        ctx.rotate(angle);
+        ctx.drawImage(
+          flower.plantSprite,
+          -plantWidth * 0.5,
+          -flower.stem,
+          plantWidth,
+          flower.stem,
+        );
+
+        if (flower.type === "lily") {
+          for (let i = 0; i < flower.heads.length; i++) {
+            const head = flower.heads[i];
+            drawLilyHead(
+              head.sprite,
+              head.xRatio * plantWidth,
+              -flower.stem + head.yRatio * flower.stem,
+              flower.headWidth * head.scale,
+              flower.headHeight * head.scale,
+              head.angle,
+            );
+          }
+          drawLilyHead(
+            flower.sprite,
+            0,
+            -flower.stem,
+            flower.headWidth,
+            flower.headHeight,
+          );
+        } else {
+          drawTulipHead(
+            flower.sprite,
+            0,
+            -flower.stem,
+            flower.headWidth,
+            flower.headHeight,
+          );
+        }
+        ctx.restore();
+      }
+
+      // ============================================================
+      // ANIMATION LOOP
+      // ============================================================
+
+      function render(now) {
+        if (!running) return;
+        const dt = lastTime ? Math.min((now - lastTime) / 1000, 0.05) : 1 / 60;
+        lastTime = now;
+        time += dt;
+        ctx.drawImage(backdrop, 0, 0, W, H);
+        for (let i = 0; i < flowers.length; i++) {
+          const flower = flowers[i];
+          const margin = flower.stem + flower.headHeight + 40;
+          if (
+            flower.x < -margin ||
+            flower.x > W + margin ||
+            flower.y < -margin ||
+            flower.y > H + margin
+          )
+            continue;
+          drawFlower(flower, dt);
+        }
+        animationId = requestAnimationFrame(render);
+      }
+
+      function startAnimation() {
+        if (running || document.hidden) return;
+        running = true;
+        lastTime = 0;
+        animationId = requestAnimationFrame(render);
+      }
+
+      function stopAnimation() {
+        running = false;
+        if (animationId) {
+          cancelAnimationFrame(animationId);
+          animationId = 0;
+        }
+      }
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) stopAnimation();
+        else startAnimation();
+      });
+
+      // ============================================================
+      // RESIZE
+      // ============================================================
+
+      function applyResize() {
+        resizeId = 0;
+        const nextWidth = Math.max(1, window.innerWidth);
+        const nextHeight = Math.max(1, window.innerHeight);
+        const rawDpr = window.devicePixelRatio || 1;
+        const dprLimit = lowPowerDevice
+          ? 1
+          : coarsePointer || nextWidth < 720
+            ? 1.15
+            : 1.35;
+        const nextDpr = Math.min(rawDpr, dprLimit);
+        if (
+          nextWidth === W &&
+          nextHeight === H &&
+          Math.abs(nextDpr - DPR) < 0.01
+        )
+          return;
+
+        const firstLayout = W === 0 || H === 0;
+        W = nextWidth;
+        H = nextHeight;
+        DPR = nextDpr;
+        const pixelWidth = Math.round(W * DPR);
+        const pixelHeight = Math.round(H * DPR);
+        if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+          canvas.width = pixelWidth;
+          canvas.height = pixelHeight;
+        }
+        ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        backdrop = createBackdrop();
+        const desiredCount = getFlowerCount();
+        const countChanged =
+          !flowers.length ||
+          Math.abs(desiredCount - flowers.length) >
+            Math.max(24, flowers.length * 0.2);
+        if (firstLayout || countChanged) createGarden(desiredCount);
+        else layoutFlowers();
+        updatePointerTargets();
+      }
+
+      function scheduleResize() {
+        if (resizeId) return;
+        resizeId = requestAnimationFrame(applyResize);
+      }
+
+      window.addEventListener("resize", scheduleResize, { passive: true });
+      window.addEventListener("orientationchange", scheduleResize, {
+        passive: true,
+      });
+
+      // ============================================================
+      // START
+      // ============================================================
+
+      applyResize();
+      startAnimation();
+    </script>
+  </body>
+</html>

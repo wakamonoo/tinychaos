@@ -1,0 +1,1345 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#284d2d" />
+    <meta name="description" content="Bloom | An Endless Rose Garden" />
+    <title>Bloom | An Endless Rose Garden</title>
+
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #284d2d;
+      }
+      body {
+        overscroll-behavior: none;
+      }
+      #garden {
+        position: fixed;
+        inset: 0;
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+      .music {
+        position: fixed;
+        left: 50%;
+        bottom: 18px;
+        transform: translateX(-50%);
+        z-index: 10;
+        width: 300px;
+        height: 80px;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 13px;
+        overflow: hidden;
+        box-shadow: 0 8px 30px rgba(0, 0, 0, 0.35);
+        opacity: 0.82;
+        transition:
+          opacity 0.3s,
+          transform 0.3s;
+      }
+      .music:hover {
+        opacity: 1;
+        transform: translate(-50%, -3px);
+      }
+      .music iframe {
+        width: 100%;
+        height: 80px;
+        border: 0;
+        display: block;
+      }
+      @media (max-width: 600px) {
+        .music {
+          width: 165px;
+          bottom: 10px;
+        }
+      }
+    </style>
+  </head>
+
+  <body>
+    <canvas id="garden" aria-label="An interactive field of red roses"></canvas>
+
+    <div class="music">
+      <iframe
+        src="https://open.spotify.com/embed/track/0TAmnCzOtqRfvA38DDLTjj?utm_source=generator&theme=0"
+        allow="
+          autoplay;
+          clipboard-write;
+          encrypted-media;
+          fullscreen;
+          picture-in-picture;
+        "
+        loading="lazy"
+        title="Little Things by One Direction"
+      ></iframe>
+    </div>
+
+    <script>
+      "use strict";
+
+      // ============================================================
+      // CANVAS AND DEVICE SETTINGS
+      // ============================================================
+
+      const canvas = document.getElementById("garden");
+      const ctx = canvas.getContext("2d", {
+        alpha: false,
+        desynchronized: true,
+      });
+
+      const TAU = Math.PI * 2;
+      const SPRITE_WIDTH = 220;
+      const SPRITE_HEIGHT = 220;
+      const FLOWER_BASE_Y = 182;
+      const FLOWER_BASE_RATIO = FLOWER_BASE_Y / SPRITE_HEIGHT;
+      const GRID_SIZE = 190;
+
+      const hardwareThreads = navigator.hardwareConcurrency || 4;
+      const deviceMemory = navigator.deviceMemory || 4;
+      const lowPowerDevice = hardwareThreads <= 4 || deviceMemory <= 4;
+      const coarsePointer = matchMedia("(pointer: coarse)").matches;
+      const reducedMotion = matchMedia(
+        "(prefers-reduced-motion: reduce)",
+      ).matches;
+
+      let W = 0;
+      let H = 0;
+      let DPR = 1;
+      let time = 0;
+      let lastTime = 0;
+      let animationId = 0;
+      let resizeId = 0;
+      let running = false;
+      let backdrop = null;
+      let flowers = [];
+      let flowerGrid = new Map();
+      const affectedFlowers = [];
+      let seed = 20261203;
+
+      const pointer = {
+        x: -1000,
+        y: -1000,
+        active: false,
+        down: false,
+      };
+
+      // ============================================================
+      // SMALL UTILITIES
+      // ============================================================
+
+      function random() {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        return seed / 4294967296;
+      }
+
+      function rand(min, max) {
+        return min + random() * (max - min);
+      }
+      function clamp(value, min, max) {
+        return Math.max(min, Math.min(max, value));
+      }
+      function lerp(a, b, amount) {
+        return a + (b - a) * amount;
+      }
+
+      function makeRandom(seedValue) {
+        let localSeed = seedValue >>> 0;
+        return function () {
+          localSeed = (localSeed * 1664525 + 1013904223) >>> 0;
+          return localSeed / 4294967296;
+        };
+      }
+
+      function makeCanvas(width, height) {
+        const element = document.createElement("canvas");
+        element.width = Math.max(1, Math.ceil(width));
+        element.height = Math.max(1, Math.ceil(height));
+        return element;
+      }
+
+      // ============================================================
+      // RED ROSE PALETTES
+      // ============================================================
+
+      const PALETTES = [
+        {
+          shadow: "#4b0715",
+          deep: "#790b20",
+          base: "#a80e2b",
+          mid: "#d21d3a",
+          light: "#f04b5d",
+          highlight: "#ff9b98",
+          edge: "#ff777d",
+        },
+        {
+          shadow: "#510718",
+          deep: "#850b25",
+          base: "#bc1232",
+          mid: "#e12847",
+          light: "#f85d6b",
+          highlight: "#ffaaa0",
+          edge: "#ff8588",
+        },
+        {
+          shadow: "#3d0714",
+          deep: "#70091e",
+          base: "#990b27",
+          mid: "#c91b39",
+          light: "#e94458",
+          highlight: "#ff918e",
+          edge: "#f8757b",
+        },
+        {
+          shadow: "#590c1b",
+          deep: "#94132c",
+          base: "#c51b39",
+          mid: "#e63b52",
+          light: "#fa7180",
+          highlight: "#ffc0b2",
+          edge: "#ff9699",
+        },
+      ];
+
+      // ============================================================
+      // ROSE PETALS
+      //
+      // Each bloom is assembled from overlapping petal whorls. The
+      // outer petals are broad and reflexed; inner petals tighten into
+      // a curled spiral. All petal paths are rendered into sprites once.
+      // ============================================================
+
+      function rosePetalPath(target, width, height, variation, outer) {
+        const w = width;
+        const h = height;
+        const wobble = variation * w * 0.025;
+        const reflex = outer ? 0.075 : 0;
+
+        target.beginPath();
+        target.moveTo(-w * 0.12, h * 0.04);
+        target.bezierCurveTo(
+          -w * 0.48,
+          -h * 0.02,
+          -w * 0.68 + wobble,
+          -h * 0.38,
+          -w * 0.52 + wobble,
+          -h * 0.68,
+        );
+        target.bezierCurveTo(
+          -w * 0.43,
+          -h * (0.9 + reflex),
+          -w * 0.18,
+          -h * (1.035 + reflex),
+          w * 0.035 + wobble * 0.2,
+          -h * (1.015 + reflex),
+        );
+        target.bezierCurveTo(
+          w * 0.3,
+          -h * (1.04 + reflex),
+          w * 0.57 + wobble,
+          -h * 0.84,
+          w * 0.54 + wobble,
+          -h * 0.58,
+        );
+        target.bezierCurveTo(
+          w * 0.57,
+          -h * 0.3,
+          w * 0.34,
+          -h * 0.06,
+          w * 0.12,
+          h * 0.04,
+        );
+        target.quadraticCurveTo(0, h * 0.13, -w * 0.12, h * 0.04);
+        target.closePath();
+      }
+
+      function drawRosePetal(
+        target,
+        x,
+        y,
+        width,
+        height,
+        palette,
+        rotation,
+        variation,
+        outer = false,
+      ) {
+        target.save();
+        target.translate(x, y);
+        target.rotate(rotation);
+
+        rosePetalPath(target, width, height, variation, outer);
+
+        const body = target.createLinearGradient(
+          -width * 0.58,
+          -height * 0.23,
+          width * 0.52,
+          -height * 0.98,
+        );
+        body.addColorStop(0, palette.shadow);
+        body.addColorStop(0.2, palette.deep);
+        body.addColorStop(0.48, palette.base);
+        body.addColorStop(0.76, palette.mid);
+        body.addColorStop(0.94, palette.light);
+        body.addColorStop(1, palette.highlight);
+        target.fillStyle = body;
+        target.fill();
+
+        target.save();
+        target.clip();
+
+        // Dark folds at the sides give each petal a cupped, layered edge.
+        const sideShade = target.createLinearGradient(
+          -width * 0.6,
+          0,
+          width * 0.6,
+          0,
+        );
+        sideShade.addColorStop(0, "rgba(42, 0, 11, 0.38)");
+        sideShade.addColorStop(0.18, "rgba(85, 0, 20, 0.10)");
+        sideShade.addColorStop(0.48, "rgba(255, 160, 153, 0.12)");
+        sideShade.addColorStop(0.79, "rgba(87, 0, 20, 0.08)");
+        sideShade.addColorStop(1, "rgba(38, 0, 10, 0.32)");
+        target.fillStyle = sideShade;
+        target.fillRect(-width, -height * 1.1, width * 2, height * 1.2);
+
+        // The raised center catches the warm light in the reference rose.
+        const ridge = target.createLinearGradient(
+          -width * 0.08,
+          -height * 0.12,
+          width * 0.1,
+          -height * 0.98,
+        );
+        ridge.addColorStop(0, "rgba(255, 184, 166, 0.02)");
+        ridge.addColorStop(0.55, "rgba(255, 166, 153, 0.12)");
+        ridge.addColorStop(0.88, "rgba(255, 206, 188, 0.28)");
+        ridge.addColorStop(1, "rgba(255, 214, 196, 0.16)");
+        target.fillStyle = ridge;
+        target.fillRect(-width * 0.24, -height, width * 0.48, height);
+
+        // Fine veins run from the base toward the curved rim.
+        for (let i = -2; i <= 2; i++) {
+          const offset = i / 2;
+          target.beginPath();
+          target.moveTo(offset * width * 0.045, -height * 0.04);
+          target.quadraticCurveTo(
+            offset * width * 0.15,
+            -height * 0.48,
+            offset * width * 0.31,
+            -height * (0.88 + Math.abs(offset) * 0.025),
+          );
+          target.strokeStyle =
+            i === 0
+              ? "rgba(255, 205, 190, 0.20)"
+              : "rgba(255, 190, 181, 0.085)";
+          target.lineWidth = i === 0 ? 1 : 0.65;
+          target.stroke();
+        }
+
+        target.restore();
+
+        // Soft rim highlight, kept subtle to avoid a cartoon outline.
+        rosePetalPath(target, width, height, variation, outer);
+        target.strokeStyle = "rgba(255, 172, 164, 0.20)";
+        target.lineWidth = 0.85;
+        target.stroke();
+        target.restore();
+      }
+
+      function drawRoseWhorl(target, options) {
+        const {
+          cx,
+          cy,
+          count,
+          radius,
+          width,
+          height,
+          phase,
+          palette,
+          outer,
+          variationSeed,
+        } = options;
+
+        for (let i = 0; i < count; i++) {
+          const angle = (i / count) * TAU + phase;
+          const jitter = Math.sin(i * 7.31 + variationSeed) * 0.09;
+          const radial = radius + Math.cos(i * 4.17 + variationSeed) * 2.2;
+          const x = cx + Math.cos(angle) * radial;
+          const y = cy + Math.sin(angle) * radial;
+          const rotation = angle + Math.PI / 2 + jitter;
+          const sizeVariation = 1 + Math.sin(i * 5.13 + variationSeed) * 0.075;
+
+          drawRosePetal(
+            target,
+            x,
+            y,
+            width * sizeVariation,
+            height * sizeVariation,
+            palette,
+            rotation,
+            Math.sin(i * 3.9 + variationSeed),
+            outer,
+          );
+        }
+      }
+
+      function drawRoseCenter(target, cx, cy, palette, variant) {
+        // Small overlapping curled petals form the unmistakable rose spiral.
+        const centerPalette = {
+          ...palette,
+          shadow: palette.shadow,
+          deep: palette.deep,
+          base: palette.base,
+          mid: palette.mid,
+          light: palette.light,
+          highlight: palette.highlight,
+        };
+
+        for (let i = 0; i < 5; i++) {
+          const angle = i * 1.31 + variant * 0.19;
+          const radius = 2 + i * 1.45;
+          drawRosePetal(
+            target,
+            cx + Math.cos(angle) * radius,
+            cy + Math.sin(angle) * radius,
+            25 - i * 1.8,
+            31 - i * 2.0,
+            centerPalette,
+            angle + Math.PI / 2,
+            Math.sin(i + variant),
+            false,
+          );
+        }
+
+        target.save();
+        target.translate(cx, cy);
+        target.rotate(variant * 0.16);
+        target.beginPath();
+        target.moveTo(5, -1);
+        target.bezierCurveTo(12, -11, -5, -17, -11, -7);
+        target.bezierCurveTo(-18, 4, -5, 13, 5, 8);
+        target.bezierCurveTo(13, 4, 12, -3, 7, -5);
+        target.bezierCurveTo(2, -7, -2, -2, 1, 1);
+        target.strokeStyle = "rgba(72, 0, 17, 0.76)";
+        target.lineWidth = 4.2;
+        target.lineCap = "round";
+        target.lineJoin = "round";
+        target.stroke();
+        target.restore();
+      }
+
+      function drawRoseBud(target, palette, variant) {
+        const cx = SPRITE_WIDTH / 2;
+        const baseY = FLOWER_BASE_Y;
+        const offsets = [-18, -9, 0, 9, 18];
+
+        // A rounded, tapered bud with overlapping sepals and folded petals.
+        for (let i = 0; i < offsets.length; i++) {
+          const offset = offsets[i];
+          const angle = offset * 0.0035;
+          const width = 47 + (i % 2) * 4;
+          const height = 118 + (i % 3) * 5;
+
+          target.save();
+          target.translate(cx + offset * 0.44, baseY - 2);
+          target.rotate(angle);
+          rosePetalPath(target, width, height, Math.sin(i + variant), false);
+          const gradient = target.createLinearGradient(
+            -width * 0.5,
+            -height * 0.2,
+            width * 0.45,
+            -height,
+          );
+          gradient.addColorStop(0, palette.shadow);
+          gradient.addColorStop(0.3, palette.deep);
+          gradient.addColorStop(0.7, palette.base);
+          gradient.addColorStop(1, palette.light);
+          target.fillStyle = gradient;
+          target.fill();
+          target.strokeStyle = "rgba(255, 155, 153, 0.2)";
+          target.lineWidth = 0.8;
+          target.stroke();
+          target.restore();
+        }
+
+        // Green sepals peek from the underside of the closed rose bud.
+        target.save();
+        target.translate(cx, baseY - 4);
+        for (let i = 0; i < 5; i++) {
+          const a = (i / 5) * TAU - Math.PI / 2;
+          target.save();
+          target.rotate(a);
+          target.beginPath();
+          target.moveTo(-5, 4);
+          target.quadraticCurveTo(-15, -8, -3, -27);
+          target.quadraticCurveTo(1, -14, 5, 4);
+          target.closePath();
+          target.fillStyle = i % 2 ? "#315f31" : "#477c3a";
+          target.fill();
+          target.restore();
+        }
+        target.restore();
+      }
+
+      // ============================================================
+      // PRE-RENDERED ROSE BLOOM SPRITES
+      // ============================================================
+
+      function createBloomSprite(palette, stage, variant) {
+        const sprite = makeCanvas(SPRITE_WIDTH, SPRITE_HEIGHT);
+        const flowerCtx = sprite.getContext("2d");
+        const cx = SPRITE_WIDTH / 2;
+        const cy = 101 + (variant - 1) * 1.5;
+
+        const baseShadow = flowerCtx.createRadialGradient(
+          cx,
+          166,
+          1,
+          cx,
+          166,
+          42,
+        );
+        baseShadow.addColorStop(0, "rgba(54, 0, 15, 0.30)");
+        baseShadow.addColorStop(0.55, "rgba(74, 0, 20, 0.12)");
+        baseShadow.addColorStop(1, "rgba(74, 0, 20, 0)");
+        flowerCtx.fillStyle = baseShadow;
+        flowerCtx.beginPath();
+        flowerCtx.ellipse(cx, 166, 42, 13, 0, 0, TAU);
+        flowerCtx.fill();
+
+        if (stage === "bud") {
+          drawRoseBud(flowerCtx, palette, variant);
+          return sprite;
+        }
+
+        const partial = stage === "partial";
+
+        // The broad outer whorl creates the irregular, folded rose edge.
+        drawRoseWhorl(flowerCtx, {
+          cx,
+          cy: cy + 2,
+          count: partial ? 7 : 9,
+          radius: partial ? 9 : 11,
+          width: partial ? 49 : 55,
+          height: partial ? 61 : 73,
+          phase: 0.12 + variant * 0.13,
+          palette,
+          outer: true,
+          variationSeed: variant + 1.1,
+        });
+
+        // A second, tighter whorl overlaps the bases of the outer petals.
+        drawRoseWhorl(flowerCtx, {
+          cx,
+          cy: cy + 1,
+          count: partial ? 6 : 8,
+          radius: partial ? 2 : 4,
+          width: partial ? 42 : 45,
+          height: partial ? 53 : 59,
+          phase: 0.47 + variant * 0.17,
+          palette,
+          outer: false,
+          variationSeed: variant + 3.7,
+        });
+
+        if (!partial) {
+          // Inner petals turn inward, producing the layered spiral center.
+          drawRoseWhorl(flowerCtx, {
+            cx,
+            cy: cy + 1,
+            count: 6,
+            radius: 0,
+            width: 34,
+            height: 43,
+            phase: 0.2 + variant * 0.11,
+            palette,
+            outer: false,
+            variationSeed: variant + 6.2,
+          });
+          drawRoseCenter(flowerCtx, cx, cy + 1, palette, variant);
+        } else {
+          // Partially opened roses retain a narrow, curled center.
+          drawRoseWhorl(flowerCtx, {
+            cx,
+            cy: cy + 1,
+            count: 4,
+            radius: -1,
+            width: 28,
+            height: 39,
+            phase: 0.4 + variant * 0.12,
+            palette,
+            outer: false,
+            variationSeed: variant + 8.4,
+          });
+        }
+
+        return sprite;
+      }
+
+      function createBloomSprites() {
+        const stages = ["bud", "partial", "open"];
+        const variants = 3;
+        const sprites = [];
+
+        for (let p = 0; p < PALETTES.length; p++) {
+          sprites[p] = {};
+          for (const stage of stages) {
+            sprites[p][stage] = [];
+            for (let variant = 0; variant < variants; variant++) {
+              sprites[p][stage].push(
+                createBloomSprite(PALETTES[p], stage, variant),
+              );
+            }
+          }
+        }
+        return sprites;
+      }
+
+      const bloomSprites = createBloomSprites();
+
+      // ============================================================
+      // ROSE STEMS, THORNS, AND COMPOUND LEAVES
+      //
+      // Rose foliage is made from serrated leaflets arranged in compound groups.
+      // This replaces the long, smooth leaves used by the previous flowers.
+      // ============================================================
+
+      function drawSerratedLeaflet(target, length, width, tone = 0) {
+        const gradient = target.createLinearGradient(0, -width, length, width);
+        if (tone % 2) {
+          gradient.addColorStop(0, "#1f542e");
+          gradient.addColorStop(0.48, "#4d873e");
+          gradient.addColorStop(1, "#85ad55");
+        } else {
+          gradient.addColorStop(0, "#245d32");
+          gradient.addColorStop(0.5, "#5b9546");
+          gradient.addColorStop(1, "#9fbd68");
+        }
+
+        const edgePoints = 11;
+        target.beginPath();
+        target.moveTo(0, 0);
+        for (let i = 1; i <= edgePoints; i++) {
+          const t = i / edgePoints;
+          const x = length * t;
+          const y = -Math.sin(Math.PI * t) * width * 0.72;
+          const tooth = (i % 2 ? -1 : 1) * width * 0.055;
+          target.lineTo(x, y + tooth);
+        }
+        target.quadraticCurveTo(length * 0.78, -width * 0.05, length, 0);
+        for (let i = edgePoints - 1; i >= 0; i--) {
+          const t = i / edgePoints;
+          const x = length * t;
+          const y = Math.sin(Math.PI * t) * width * 0.67;
+          const tooth = (i % 2 ? 1 : -1) * width * 0.05;
+          target.lineTo(x, y + tooth);
+        }
+        target.closePath();
+        target.fillStyle = gradient;
+        target.fill();
+
+        target.beginPath();
+        target.moveTo(1, 0);
+        target.quadraticCurveTo(length * 0.48, -width * 0.025, length, 0);
+        target.strokeStyle = "rgba(218, 237, 165, 0.56)";
+        target.lineWidth = 1.05;
+        target.stroke();
+
+        for (let i = 1; i <= 4; i++) {
+          const t = i / 5;
+          const x = length * t;
+          const y = -Math.sin(Math.PI * t) * width * 0.62;
+          target.beginPath();
+          target.moveTo(x, 0);
+          target.quadraticCurveTo(
+            x + length * 0.07,
+            y * 0.55,
+            x + length * 0.12,
+            y,
+          );
+          target.strokeStyle = "rgba(220, 238, 173, 0.24)";
+          target.lineWidth = 0.65;
+          target.stroke();
+          target.beginPath();
+          target.moveTo(x, 0);
+          target.quadraticCurveTo(
+            x + length * 0.06,
+            -y * 0.55,
+            x + length * 0.11,
+            -y,
+          );
+          target.stroke();
+        }
+      }
+
+      function drawLeafletAt(target, x, y, length, width, angle, tone) {
+        target.save();
+        target.translate(x, y);
+        target.rotate(angle);
+        drawSerratedLeaflet(target, length, width, tone);
+        target.restore();
+      }
+
+      function drawCompoundLeaf(
+        target,
+        startX,
+        startY,
+        endX,
+        endY,
+        size,
+        tone,
+      ) {
+        const dx = endX - startX;
+        const dy = endY - startY;
+        const angle = Math.atan2(dy, dx);
+        const length = Math.hypot(dx, dy);
+
+        target.save();
+        target.translate(startX, startY);
+        target.rotate(angle);
+
+        // Central rachis and three opposing pairs of serrated leaflets.
+        target.beginPath();
+        target.moveTo(0, 0);
+        target.quadraticCurveTo(length * 0.45, -2, length, 0);
+        target.strokeStyle = "rgba(39, 91, 43, 0.9)";
+        target.lineWidth = 2;
+        target.stroke();
+
+        for (let i = 0; i < 3; i++) {
+          const t = 0.22 + i * 0.19;
+          const x = length * t;
+          const leafletLength = size * (0.68 + i * 0.11);
+          const leafletWidth = size * 0.25;
+          drawLeafletAt(
+            target,
+            x,
+            0,
+            leafletLength,
+            leafletWidth,
+            -0.72,
+            tone + i,
+          );
+          drawLeafletAt(
+            target,
+            x,
+            0,
+            leafletLength * 0.94,
+            leafletWidth * 0.95,
+            0.72,
+            tone + i + 1,
+          );
+        }
+
+        drawLeafletAt(
+          target,
+          length * 0.82,
+          0,
+          size * 0.88,
+          size * 0.29,
+          -0.02,
+          tone + 1,
+        );
+        target.restore();
+      }
+
+      function createPlantSprite(variant) {
+        const sprite = makeCanvas(170, 310);
+        const plantCtx = sprite.getContext("2d");
+
+        // Compound rose leaves emerge at alternating heights along the stem.
+        if (variant === 0) {
+          drawCompoundLeaf(plantCtx, 82, 248, 20, 115, 53, 0);
+          drawCompoundLeaf(plantCtx, 83, 215, 151, 109, 49, 1);
+        } else if (variant === 1) {
+          drawCompoundLeaf(plantCtx, 82, 250, 25, 134, 57, 1);
+          drawCompoundLeaf(plantCtx, 82, 218, 148, 139, 45, 0);
+          drawCompoundLeaf(plantCtx, 81, 181, 35, 119, 34, 1);
+        } else {
+          drawCompoundLeaf(plantCtx, 82, 248, 18, 143, 54, 0);
+          drawCompoundLeaf(plantCtx, 82, 215, 153, 98, 51, 1);
+        }
+
+        const stemGradient = plantCtx.createLinearGradient(73, 0, 90, 0);
+        stemGradient.addColorStop(0, "#214d2d");
+        stemGradient.addColorStop(0.32, "#39723a");
+        stemGradient.addColorStop(0.64, "#61934a");
+        stemGradient.addColorStop(1, "#2b6033");
+
+        plantCtx.beginPath();
+        plantCtx.moveTo(82, 310);
+        plantCtx.bezierCurveTo(78, 223, 86, 106, 82, 0);
+        plantCtx.strokeStyle = stemGradient;
+        plantCtx.lineWidth = 5.8;
+        plantCtx.lineCap = "round";
+        plantCtx.stroke();
+
+        plantCtx.beginPath();
+        plantCtx.moveTo(80.8, 305);
+        plantCtx.bezierCurveTo(78, 215, 84, 105, 81.3, 5);
+        plantCtx.strokeStyle = "rgba(192, 222, 133, 0.32)";
+        plantCtx.lineWidth = 1.25;
+        plantCtx.stroke();
+
+        // Small curved thorns distinguish the woody rose stem.
+        for (let i = 0; i < 5; i++) {
+          const y = 62 + i * 43 + (variant % 2) * 8;
+          const side = i % 2 === 0 ? -1 : 1;
+          plantCtx.beginPath();
+          plantCtx.moveTo(82, y + 8);
+          plantCtx.quadraticCurveTo(
+            82 + side * 9,
+            y + 2,
+            82 + side * 13,
+            y - 8,
+          );
+          plantCtx.quadraticCurveTo(82 + side * 8, y - 3, 82, y + 1);
+          plantCtx.closePath();
+          plantCtx.fillStyle = "#386d38";
+          plantCtx.fill();
+        }
+
+        return sprite;
+      }
+
+      const plantSprites = [
+        createPlantSprite(0),
+        createPlantSprite(1),
+        createPlantSprite(2),
+      ];
+
+      // ============================================================
+      // STATIC GARDEN BACKGROUND
+      // ============================================================
+
+      function drawBackdropLeaf(target, x, y, length, width, angle, tone) {
+        target.save();
+        target.translate(x, y);
+        target.rotate(angle);
+        const gradient = target.createLinearGradient(-width, 0, width, -length);
+        gradient.addColorStop(0, "#245b34");
+        gradient.addColorStop(0.5, tone < 0.5 ? "#5b9349" : "#6da052");
+        gradient.addColorStop(1, "#a5c779");
+        target.beginPath();
+        target.moveTo(0, 0);
+        target.bezierCurveTo(
+          -width * 0.8,
+          -length * 0.28,
+          -width * 0.7,
+          -length * 0.75,
+          0,
+          -length,
+        );
+        target.bezierCurveTo(
+          width * 0.9,
+          -length * 0.72,
+          width,
+          -length * 0.2,
+          0,
+          0,
+        );
+        target.closePath();
+        target.fillStyle = gradient;
+        target.fill();
+        target.beginPath();
+        target.moveTo(0, -2);
+        target.quadraticCurveTo(width * 0.08, -length * 0.48, 0, -length);
+        target.strokeStyle = "rgba(213, 238, 166, 0.22)";
+        target.lineWidth = 0.75;
+        target.stroke();
+        target.restore();
+      }
+
+      function createBackdrop() {
+        const layer = makeCanvas(W, H);
+        const backCtx = layer.getContext("2d");
+        const backRandom = makeRandom(20261203);
+
+        const sky = backCtx.createLinearGradient(0, 0, 0, H);
+        sky.addColorStop(0, "#8ebd78");
+        sky.addColorStop(0.22, "#80ae68");
+        sky.addColorStop(0.5, "#689950");
+        sky.addColorStop(0.74, "#477d40");
+        sky.addColorStop(1, "#285b34");
+        backCtx.fillStyle = sky;
+        backCtx.fillRect(0, 0, W, H);
+
+        // Soft, distant greenery creates depth behind the rose stems.
+        for (let i = 0; i < 58; i++) {
+          const x = (i / 57) * W;
+          const height = H * (0.075 + (i % 8) * 0.018);
+          const drift = (backRandom() - 0.5) * 22;
+          backCtx.beginPath();
+          backCtx.moveTo(x - 28, H * 0.51);
+          backCtx.quadraticCurveTo(
+            x - 36 + drift,
+            H * 0.5 - height * 0.68,
+            x + drift,
+            H * 0.5 - height,
+          );
+          backCtx.quadraticCurveTo(
+            x + 33 + drift,
+            H * 0.5 - height * 0.42,
+            x + 17,
+            H * 0.51,
+          );
+          backCtx.closePath();
+          backCtx.fillStyle =
+            i % 2 === 0 ? "rgba(89, 145, 62, 0.27)" : "rgba(44, 111, 52, 0.23)";
+          backCtx.fill();
+        }
+
+        const sunlight = backCtx.createRadialGradient(
+          W * 0.52,
+          H * 0.06,
+          0,
+          W * 0.52,
+          H * 0.06,
+          H * 0.9,
+        );
+        sunlight.addColorStop(0, "rgba(255, 246, 207, 0.43)");
+        sunlight.addColorStop(0.24, "rgba(255, 238, 190, 0.2)");
+        sunlight.addColorStop(0.62, "rgba(214, 235, 164, 0.055)");
+        sunlight.addColorStop(1, "rgba(255, 255, 255, 0)");
+        backCtx.fillStyle = sunlight;
+        backCtx.fillRect(0, 0, W, H);
+
+        const leafCount = clamp(Math.floor(W / 12), 55, 175);
+        for (let i = 0; i < leafCount; i++) {
+          drawBackdropLeaf(
+            backCtx,
+            backRandom() * W,
+            H * (0.43 + backRandom() * 0.62),
+            42 + backRandom() * H * 0.14,
+            5 + backRandom() * 10,
+            -0.9 + backRandom() * 1.8,
+            backRandom(),
+          );
+        }
+
+        // Static grass is painted once rather than rebuilt every frame.
+        for (let group = 0; group < 3; group++) {
+          backCtx.beginPath();
+          const count = clamp(Math.floor((W * 0.15) / 3), 40, 115);
+          for (let i = 0; i < count; i++) {
+            const x = backRandom() * W;
+            const y = H * (0.78 + backRandom() * 0.28);
+            const length = 14 + backRandom() * H * 0.085;
+            const lean = -0.7 + backRandom() * 1.4;
+            backCtx.moveTo(x, y);
+            backCtx.quadraticCurveTo(
+              x + lean * length * 0.55,
+              y - length * 0.56,
+              x + lean * length * 0.72,
+              y - length,
+            );
+          }
+          backCtx.strokeStyle = [
+            "rgba(139, 183, 91, 0.55)",
+            "rgba(82, 145, 67, 0.7)",
+            "rgba(173, 197, 106, 0.42)",
+          ][group];
+          backCtx.lineWidth = group === 1 ? 1.2 : 1;
+          backCtx.stroke();
+        }
+
+        const ground = backCtx.createLinearGradient(0, H * 0.52, 0, H);
+        ground.addColorStop(0, "rgba(37, 94, 44, 0)");
+        ground.addColorStop(0.55, "rgba(24, 80, 39, 0.035)");
+        ground.addColorStop(1, "rgba(15, 61, 34, 0.17)");
+        backCtx.fillStyle = ground;
+        backCtx.fillRect(0, H * 0.5, W, H * 0.5);
+
+        const vignette = backCtx.createRadialGradient(
+          W * 0.5,
+          H * 0.43,
+          H * 0.12,
+          W * 0.5,
+          H * 0.43,
+          H * 1.05,
+        );
+        vignette.addColorStop(0, "rgba(0,0,0,0)");
+        vignette.addColorStop(0.78, "rgba(0,0,0,0.015)");
+        vignette.addColorStop(1, "rgba(0,0,0,0.075)");
+        backCtx.fillStyle = vignette;
+        backCtx.fillRect(0, 0, W, H);
+        return layer;
+      }
+
+      // ============================================================
+      // GARDEN LAYOUT
+      // ============================================================
+
+      function getFlowerCount() {
+        const area = W * H;
+        let desired;
+        if (coarsePointer || W < 720) {
+          desired = clamp(Math.round(area / 4500), 85, 175);
+          desired *= lowPowerDevice ? 0.9 : 1;
+        } else {
+          desired = clamp(Math.round(area / 5800), 130, 350);
+          desired *= lowPowerDevice ? 0.78 : 1;
+        }
+        return Math.round(desired * 2);
+      }
+
+      function createGarden(count) {
+        flowers = [];
+        seed = 20261203;
+
+        for (let i = 0; i < count; i++) {
+          const depth = random();
+          const scale = lerp(0.48, 1.35, depth);
+          const stageRoll = random();
+          let stage = "partial";
+          if (stageRoll < 0.1) stage = "bud";
+          else if (stageRoll > 0.67) stage = "open";
+
+          const palette = Math.floor(random() * PALETTES.length);
+          const variant = Math.floor(random() * 3);
+          const plantVariant = Math.floor(random() * plantSprites.length);
+
+          flowers.push({
+            nx: random(),
+            depth,
+            scale,
+            baseYRatio: 0.22 + depth * 0.91,
+            stemRatio: 0.2 + depth * 0.09,
+            headWidthBase:
+              stage === "bud"
+                ? rand(43, 54)
+                : stage === "open"
+                  ? rand(72, 86)
+                  : rand(61, 75),
+            headHeightBase:
+              stage === "bud"
+                ? rand(76, 91)
+                : stage === "open"
+                  ? rand(73, 87)
+                  : rand(68, 81),
+            stage,
+            palette,
+            variant,
+            sprite: bloomSprites[palette][stage][variant],
+            plantSprite: plantSprites[plantVariant],
+            phase: rand(0, TAU),
+            speed: rand(0.55, 0.95),
+            sway: rand(0.72, 1.12),
+            currentLean: 0,
+            targetLean: 0,
+            headX: 0,
+            headY: 0,
+            x: 0,
+            y: 0,
+            stem: 0,
+            headWidth: 0,
+            headHeight: 0,
+          });
+        }
+        layoutFlowers();
+      }
+
+      function layoutFlowers() {
+        for (const flower of flowers) {
+          flower.x = flower.nx * W;
+          flower.y = H * flower.baseYRatio;
+          flower.stem = H * flower.stemRatio * flower.scale;
+          flower.headX = flower.x;
+          flower.headY = flower.y - flower.stem;
+          flower.headWidth = flower.headWidthBase * flower.scale;
+          flower.headHeight = flower.headHeightBase * flower.scale;
+        }
+        flowers.sort((a, b) => a.y - b.y);
+        buildFlowerGrid();
+      }
+
+      // ============================================================
+      // SPATIAL GRID FOR POINTER INTERACTION
+      // ============================================================
+
+      function buildFlowerGrid() {
+        flowerGrid = new Map();
+        for (const flower of flowers) {
+          const column = Math.floor(flower.headX / GRID_SIZE);
+          const row = Math.floor(flower.headY / GRID_SIZE);
+          const key = column + ":" + row;
+          let cell = flowerGrid.get(key);
+          if (!cell) {
+            cell = [];
+            flowerGrid.set(key, cell);
+          }
+          cell.push(flower);
+        }
+        for (let i = 0; i < affectedFlowers.length; i++) {
+          affectedFlowers[i].targetLean = 0;
+        }
+        affectedFlowers.length = 0;
+      }
+
+      function updatePointerTargets() {
+        for (let i = 0; i < affectedFlowers.length; i++) {
+          affectedFlowers[i].targetLean = 0;
+        }
+        affectedFlowers.length = 0;
+        if (!pointer.active) return;
+
+        const searchRadius = 215;
+        const minColumn = Math.floor((pointer.x - searchRadius) / GRID_SIZE);
+        const maxColumn = Math.floor((pointer.x + searchRadius) / GRID_SIZE);
+        const minRow = Math.floor((pointer.y - searchRadius) / GRID_SIZE);
+        const maxRow = Math.floor((pointer.y + searchRadius) / GRID_SIZE);
+
+        for (let column = minColumn; column <= maxColumn; column++) {
+          for (let row = minRow; row <= maxRow; row++) {
+            const cell = flowerGrid.get(column + ":" + row);
+            if (!cell) continue;
+            for (let i = 0; i < cell.length; i++) {
+              const flower = cell[i];
+              const dx = pointer.x - flower.headX;
+              const dy = pointer.y - flower.headY;
+              const distanceSquared = dx * dx + dy * dy;
+              const radius = 128 + flower.scale * 58;
+              if (distanceSquared >= radius * radius) continue;
+              const distance = Math.sqrt(distanceSquared);
+              const influence = Math.pow(1 - distance / radius, 1.45);
+              const direction =
+                Math.abs(dx) < 1
+                  ? pointer.x < flower.headX
+                    ? -1
+                    : 1
+                  : dx / distance;
+              const pressStrength = pointer.down ? 1.35 : 1;
+              flower.targetLean =
+                -direction * influence * 42 * flower.scale * pressStrength;
+              affectedFlowers.push(flower);
+            }
+          }
+        }
+      }
+
+      // ============================================================
+      // POINTER AND TOUCH INPUT
+      // ============================================================
+
+      function setPointerPosition(event) {
+        pointer.x = event.clientX;
+        pointer.y = event.clientY;
+        pointer.active = true;
+        updatePointerTargets();
+      }
+
+      function handlePointerMove(event) {
+        setPointerPosition(event);
+      }
+      function handlePointerDown(event) {
+        pointer.down = true;
+        setPointerPosition(event);
+        if (canvas.setPointerCapture) {
+          try {
+            canvas.setPointerCapture(event.pointerId);
+          } catch (_) {}
+        }
+      }
+      function handlePointerUp(event) {
+        pointer.down = false;
+        if (event.pointerType && event.pointerType !== "mouse")
+          pointer.active = false;
+        updatePointerTargets();
+      }
+      function handlePointerLeave() {
+        if (pointer.down) return;
+        pointer.active = false;
+        updatePointerTargets();
+      }
+      function handlePointerCancel() {
+        pointer.down = false;
+        pointer.active = false;
+        updatePointerTargets();
+      }
+
+      canvas.addEventListener("pointermove", handlePointerMove, {
+        passive: true,
+      });
+      canvas.addEventListener("pointerdown", handlePointerDown, {
+        passive: true,
+      });
+      canvas.addEventListener("pointerleave", handlePointerLeave, {
+        passive: true,
+      });
+      canvas.addEventListener("pointercancel", handlePointerCancel, {
+        passive: true,
+      });
+      window.addEventListener("pointerup", handlePointerUp, { passive: true });
+
+      // ============================================================
+      // FLOWER RENDERING
+      //
+      // Both the rose head and its foliage are cached images. Each
+      // animation frame only applies a transform and draws two sprites.
+      // ============================================================
+
+      function drawFlower(flower, dt) {
+        const interactionEase = 1 - Math.exp(-dt * 9);
+        flower.currentLean = lerp(
+          flower.currentLean,
+          flower.targetLean,
+          interactionEase,
+        );
+        const windStrength = reducedMotion ? 0.22 : 1;
+        const breeze =
+          Math.sin(time * flower.speed + flower.phase) *
+          flower.sway *
+          windStrength;
+        const interactionAngle = clamp(
+          flower.currentLean / Math.max(flower.stem, 80),
+          -0.19,
+          0.19,
+        );
+        const angle = breeze * 0.045 + interactionAngle;
+        const plantWidth = flower.stem * 0.52;
+
+        ctx.save();
+        ctx.translate(flower.x, flower.y);
+        ctx.rotate(angle);
+        ctx.drawImage(
+          flower.plantSprite,
+          -plantWidth * 0.5,
+          -flower.stem,
+          plantWidth,
+          flower.stem,
+        );
+        ctx.drawImage(
+          flower.sprite,
+          -flower.headWidth * 0.5,
+          -flower.stem - flower.headHeight * FLOWER_BASE_RATIO,
+          flower.headWidth,
+          flower.headHeight,
+        );
+        ctx.restore();
+      }
+
+      // ============================================================
+      // ANIMATION LOOP
+      // ============================================================
+
+      function render(now) {
+        if (!running) return;
+        const dt = lastTime ? Math.min((now - lastTime) / 1000, 0.05) : 1 / 60;
+        lastTime = now;
+        time += dt;
+        ctx.drawImage(backdrop, 0, 0, W, H);
+
+        for (let i = 0; i < flowers.length; i++) {
+          const flower = flowers[i];
+          const margin = flower.stem + flower.headHeight + 40;
+          if (
+            flower.x < -margin ||
+            flower.x > W + margin ||
+            flower.y < -margin ||
+            flower.y > H + margin
+          )
+            continue;
+          drawFlower(flower, dt);
+        }
+        animationId = requestAnimationFrame(render);
+      }
+
+      function startAnimation() {
+        if (running || document.hidden) return;
+        running = true;
+        lastTime = 0;
+        animationId = requestAnimationFrame(render);
+      }
+
+      function stopAnimation() {
+        running = false;
+        if (animationId) {
+          cancelAnimationFrame(animationId);
+          animationId = 0;
+        }
+      }
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) stopAnimation();
+        else startAnimation();
+      });
+
+      // ============================================================
+      // RESIZE
+      // ============================================================
+
+      function applyResize() {
+        resizeId = 0;
+        const nextWidth = Math.max(1, window.innerWidth);
+        const nextHeight = Math.max(1, window.innerHeight);
+        const rawDpr = window.devicePixelRatio || 1;
+        const dprLimit = lowPowerDevice
+          ? 1
+          : coarsePointer || nextWidth < 720
+            ? 1.15
+            : 1.35;
+        const nextDpr = Math.min(rawDpr, dprLimit);
+
+        if (
+          nextWidth === W &&
+          nextHeight === H &&
+          Math.abs(nextDpr - DPR) < 0.01
+        )
+          return;
+
+        const firstLayout = W === 0 || H === 0;
+        W = nextWidth;
+        H = nextHeight;
+        DPR = nextDpr;
+        const pixelWidth = Math.round(W * DPR);
+        const pixelHeight = Math.round(H * DPR);
+        if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+          canvas.width = pixelWidth;
+          canvas.height = pixelHeight;
+        }
+        ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        backdrop = createBackdrop();
+
+        const desiredCount = getFlowerCount();
+        const countChanged =
+          !flowers.length ||
+          Math.abs(desiredCount - flowers.length) >
+            Math.max(24, flowers.length * 0.2);
+        if (firstLayout || countChanged) createGarden(desiredCount);
+        else layoutFlowers();
+        updatePointerTargets();
+      }
+
+      function scheduleResize() {
+        if (resizeId) return;
+        resizeId = requestAnimationFrame(applyResize);
+      }
+
+      window.addEventListener("resize", scheduleResize, { passive: true });
+      window.addEventListener("orientationchange", scheduleResize, {
+        passive: true,
+      });
+
+      // ============================================================
+      // START
+      // ============================================================
+
+      applyResize();
+      startAnimation();
+    </script>
+  </body>
+</html>
